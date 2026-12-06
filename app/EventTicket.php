@@ -115,7 +115,8 @@ class EventTicket extends Model
     public static function soldCountQuery(): array
     {
         return ['paymentDetails as sold_count' => function ($q) {
-            $q->where('status', PaymentDetail::STATUS_CONFIRMED);
+            $q->where('status', PaymentDetail::STATUS_CONFIRMED)
+              ->where('consumes_capacity', true);
         }];
     }
 
@@ -126,7 +127,10 @@ class EventTicket extends Model
         if (array_key_exists('sold_count', $this->attributes)) {
             return (int) $this->attributes['sold_count'];
         }
-        return $this->paymentDetails()->where('status', PaymentDetail::STATUS_CONFIRMED)->count();
+        return $this->paymentDetails()
+            ->where('status', PaymentDetail::STATUS_CONFIRMED)
+            ->where('consumes_capacity', true)
+            ->count();
     }
 
     // Disponibles = cupo total - vendidos. Sin cupo cargado (no debería

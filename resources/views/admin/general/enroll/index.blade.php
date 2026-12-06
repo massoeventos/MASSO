@@ -13,13 +13,12 @@
                     <li class="breadcrumb-item active">{{ $title }}</li>
                 </ol>
                 @if( $authUser->canDo('events.create') )
-                    <a class="btn btn-info  m-l-15" href="{{ route('enrolls.create', $event->id) }}">
+                    <a class="btn btn-info m-l-15" href="{{ route('enrolls.create', $event->id) }}">
                         <i class="fa fa-plus-circle"></i> Inscribir Asistente
                     </a>
                 @endif
             </div>
         </div>
-
     </div>
 
     <div class="row">
@@ -33,9 +32,18 @@
             <div class="card">
                 <div class="card-body">
 
+                    @php
+                        $downloadParams = array_filter([
+                            'search' => request('search'),
+                            'category' => request('category'),
+                            'download' => 1,
+                        ], fn ($v) => $v !== null && $v !== '');
+                        $downloadUrl = route('enrolls.index', $event->id) . '?' . http_build_query($downloadParams);
+                    @endphp
+
                     <h4 class="card-title" style="z-index: 1;">
                         <b>Inscritos para: </b>
-                        {{ $event->name }} 
+                        {{ $event->name }}
                         @if ($people !== null)
                             <small>({{ $people }} {{ $people === 1 ? 'persona' : 'personas' }} · {{ sizeof($assistants) }} tickets)</small>
                         @else
@@ -44,25 +52,32 @@
                         <small>(<b>{{ $total_format }}</b> Total recaudación)</small>
                         <div class="float-right pull-right" style="z-index: 999">
                             @if( sizeof($assistants) > 0 )
-                            <a href="?download" class="btn btn-dark m-l-15">Descargar Inscritos</a>
+                                <a href="{{ $downloadUrl }}" class="btn btn-dark m-l-15">Descargar Inscritos</a>
                             @endif
                         </div>
                     </h4>
                     <h6 class="card-subtitle mb-3" style="z-index: 1;">A continuación se muestran los inscritos al evento.</h6>
 
-
-
                     <form method="GET" class="row">
-
-                        <div class="col-12">
-                            <div class="input-group mb-3">
-                                <input type="text" name="search" value="{{ request('search') }}" class="form-control" placeholder="Buscar por nombre.">
+                        <div class="col-md-7 mb-3">
+                            <input type="text" name="search" value="{{ request('search') }}" class="form-control" placeholder="Buscar por nombre, apellido o correo.">
+                        </div>
+                        <div class="col-md-5 mb-3">
+                            <div class="input-group">
+                                <select name="category" class="form-control">
+                                    <option value="">Todas las categorías</option>
+                                    @foreach($categories as $category)
+                                        @php $optValue = $category->slug === 'asistente' ? 'asistente' : (string) $category->id; @endphp
+                                        <option value="{{ $optValue }}" {{ (string) $categoryFilter === $optValue ? 'selected' : '' }}>
+                                            {{ $category->name }}
+                                        </option>
+                                    @endforeach
+                                </select>
                                 <div class="input-group-append">
                                     <button class="btn btn-info" type="submit">Filtrar</button>
                                 </div>
                             </div>
                         </div>
-
                     </form>
 
                     <div class="table-responsive mt-1">
@@ -74,12 +89,13 @@
                                     <th>RUT</th>
                                     <th>DNI</th>
                                     <th>Email</th>
+                                    <th>Categoría</th>
                                     <th>Ticket</th>
                                     @if(count($event->coupons))
                                         <th>Cupón</th>
                                     @endif
                                     <th>¿Asistió?</th>
-                                    <th width='20%'>Acción</th>
+                                    <th width='15%'>Acción</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -87,6 +103,10 @@
                                 @if( sizeof($assistants) > 0 && count($assistants) > 0)
 
                                     @foreach( $assistants as $assistant )
+                                    @php
+                                        $catName = $assistant->participantCategoryName();
+                                        $isDefaultCat = $catName === \Masso\ParticipantCategory::DEFAULT_NAME;
+                                    @endphp
                                     <tr>
                                         <td>{{ date('d-m-Y H:i', strtotime($assistant->created_at)) }}</td>
                                         <td>{{ $assistant->getName() }}</td>
@@ -94,10 +114,13 @@
                                         <td>{{ $assistant->passport }}</td>
                                         <td>{{ $assistant->email }}</td>
                                         <td>
-                                            {{ $assistant->ticket->name }}
+                                            <span class="badge {{ $isDefaultCat ? 'badge-light' : 'text-white' }}" @if(!$isDefaultCat) style="background-color: #761A7D;" @endif>{{ $catName }}</span>
                                             @if ($assistant->isManual())
-                                                <label class="badge badge-info" title="Agregado desde el admin">Manual</label>
+                                                <span class="badge badge-info" title="Agregado desde el admin">Manual</span>
                                             @endif
+                                        </td>
+                                        <td>
+                                            {{ $assistant->ticket ? $assistant->ticket->name : '-' }}
                                             @php $entry = $people !== null ? $assistant->entry() : null; @endphp
                                             @if ($entry)
                                                 <br><small class="text-muted">de {{ $entry->name }} (entrada {{ $entry->number }}, folio {{ $entry->payment_id }})</small>
@@ -118,15 +141,13 @@
                                                 @method('DELETE')
                                                 <button title="Eliminar Inscrito" class="btn btn-danger btn-sm" onclick="javascript:return confirm('¿Esta seguro de eliminar este inscrito al evento?')"><i class="fa fa-trash"></i></button>
                                             </form>
-                                         </td>
-
-
+                                        </td>
                                     </tr>
                                     @endforeach
 
                                 @else
                                     <tr>
-                                        <td colspan=4>
+                                        <td colspan="10">
                                             No se encontraron asistentes inscritos.
                                         </td>
                                     </tr>
@@ -140,7 +161,6 @@
             </div>
         </div>
     </div>
-
 
 @endsection
 

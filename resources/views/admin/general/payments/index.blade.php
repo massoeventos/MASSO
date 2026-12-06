@@ -78,7 +78,7 @@
                                     >
                                 </div>
                             </div>
-                            <div class="col-5">
+                            <div class="col-4">
                                 <div class="input-group mb-3">
                                     <select name="event" class="form-control">
                                         <option value="">Evento o Curso.</option>
@@ -90,6 +90,19 @@
                                         <button class="btn btn-info">Filtrar</button>
                                     </div>
                                 </div>
+                            </div>
+                            <div class="col-12 mb-2">
+                                <label class="d-inline-flex align-items-center mb-0" style="cursor: pointer; font-weight: normal;">
+                                    <input
+                                        type="checkbox"
+                                        name="include_manual"
+                                        value="1"
+                                        {{ !empty($includeManual) ? 'checked' : '' }}
+                                        onchange="this.form.submit()"
+                                        style="position: static; opacity: 1; width: 15px; height: 15px; margin-right: 6px;"
+                                    >
+                                    Incluir inscripciones manuales ($0)
+                                </label>
                             </div>
                             </form>
                         </div>
@@ -125,21 +138,26 @@
                                         <td>{{ $payment->id }}</td>
                                         <td>{{ date('d-m-Y H:i', strtotime($payment->updated_at)) }}</td>
                                         <td>
-                                            {{ $payment->name }} {{ $payment->lastname }}<br>
+                                            {{ $payment->name }} {{ $payment->lastname }}
+                                            @if($payment->isManual())
+                                                <span class="badge badge-info ml-1">Manual</span>
+                                            @endif
+                                            <br>
                                             <small>{{ $payment->description }}</small>
                                         </td>
                                         <td>${{ number_format($payment->amount,0,',','.') }}<br>{{ $payment->getCanal() }}</td>
                                         <td>
-                                            <div class="form-check {{ $payment->status != 'pagado' || !empty($payment->dte) ? 'disabled' : '' }}">
+                                            @php $canEmit = $payment->canEmitDte(); @endphp
+                                            <div class="form-check {{ !$canEmit ? 'disabled' : '' }}">
                                                 <input
                                                     class="form-check"
-                                                    {{ $payment->status != 'pagado' || !empty($payment->dte) ? 'disabled' : '' }}
+                                                    {{ !$canEmit ? 'disabled' : '' }}
                                                     type="checkbox"
                                                     name="payments[]"
                                                     value="{{ $payment->id }}"
                                                     id="payment-{{ $payment->id }}"
                                                 >
-                                                <label class="form-check {{ $payment->status != 'pagado' || !empty($payment->dte) ? 'disabled' : '' }} " for="payment-{{ $payment->id }}"></label>
+                                                <label class="form-check {{ !$canEmit ? 'disabled' : '' }} " for="payment-{{ $payment->id }}"></label>
                                             </div>
                                         </td>
                                         <td><label class="label label-{{ $payment->status=='pagado' && !empty($payment->dte) ? 'info' : 'primary' }}">{!! $payment->status=='pagado' && !empty($payment->dte) ? '<i class="fa fa-check"></i>' : '<i class="fa fa-times"></i>' !!}</label> </td>

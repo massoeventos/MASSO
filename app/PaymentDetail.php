@@ -24,9 +24,14 @@ class PaymentDetail extends Model
         'ticket_id',
         'price',
         'status',
+        'consumes_capacity',
         'replaces_id',
         'parent_id',
         'required_document_file'
+    ];
+
+    protected $casts = [
+        'consumes_capacity' => 'boolean',
     ];
 
     public function ticket()

@@ -18,8 +18,13 @@
                 @if( $authUser->canDo('dashboard.index|files.index|files.edit|files.create|payments.index|payments.edit|payments.create|clients.index|clients.edit|clients.create') ) 
                 <li class="nav-small-cap">--- Panel de Control</li>
                 <li>
-                    <a class="waves-effect waves-dark @if( in_array($croute, ['events.index','events.edit','events.create','files.index','files.edit','files.create','enrolls.index', 'enrolls.show']) ) active @endif" href="{{ route('events.index') }}" aria-expanded="false">
+                    <a class="waves-effect waves-dark @if( in_array($croute, ['events.index','events.edit','events.create','files.index','files.edit','files.create','enrolls.index','enrolls.create','enrolls.show']) ) active @endif" href="{{ route('events.index') }}" aria-expanded="false">
                         <i class="fa fa-calendar-check"></i><span class="hide-menu">Eventos</span>
+                    </a>
+                </li>
+                <li>
+                    <a class="waves-effect waves-dark @if( in_array($croute, ['participant-categories.index','participant-categories.create','participant-categories.edit']) ) active @endif" href="{{ route('participant-categories.index') }}" aria-expanded="false">
+                        <i class="fa fa-tags"></i><span class="hide-menu">Categorías Participantes</span>
                     </a>
                 </li>
                 <li>

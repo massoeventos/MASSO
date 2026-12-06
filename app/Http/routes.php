@@ -61,7 +61,16 @@ Route::group([
 			Route::get('/inscritos/{id}/create',['uses' => 'EnrollController@create', 'as' => 'enrolls.create']);
 			Route::post('/inscritos/{id}/create',['uses' => 'EnrollController@store', 'as' => 'enrolls.store']);
 			Route::get('/inscritos/{id}/{e}', 	['uses' => 'EnrollController@show', 'as' => 'enrolls.show']);
+			Route::post('/inscritos/{id}/{e}/categoria', ['uses' => 'EnrollController@updateCategory', 'as' => 'enrolls.updateCategory']);
 			Route::delete('/inscritos/{id}/{e}', ['uses' => 'EnrollController@destroy', 'as' => 'enrolls.destroy']);
+
+			// Categorías de participantes
+			Route::get('/categorias-participantes', ['uses' => 'ParticipantCategoryController@index', 'as' => 'participant-categories.index']);
+			Route::get('/categorias-participantes/create', ['uses' => 'ParticipantCategoryController@create', 'as' => 'participant-categories.create']);
+			Route::post('/categorias-participantes/create', ['uses' => 'ParticipantCategoryController@store', 'as' => 'participant-categories.store']);
+			Route::get('/categorias-participantes/{id}/edit', ['uses' => 'ParticipantCategoryController@edit', 'as' => 'participant-categories.edit']);
+			Route::post('/categorias-participantes/{id}/edit', ['uses' => 'ParticipantCategoryController@update', 'as' => 'participant-categories.update']);
+			Route::delete('/categorias-participantes/{id}', ['uses' => 'ParticipantCategoryController@destroy', 'as' => 'participant-categories.destroy']);
 
 			Route::get('/doc/{e}',    			['uses' => 'FileController@index', 'as' => 'files.index']);
 			Route::get('/doc/{e}/create',   	['uses' => 'FileController@create', 'as' => 'files.create']);

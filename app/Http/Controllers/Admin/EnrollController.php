@@ -1,16 +1,18 @@
 <?php
 
 namespace Masso\Http\Controllers\Admin;
-use Masso\Http\Requests\EventEnrollStoreRequest;
-use Masso\Http\Requests\EventStoreRequest;
+
 use Illuminate\Http\Request;
-use Masso\Behaviors\FileBehavior;
-use Masso\Event;
-use Masso\Log;
-use Masso\Services\EnrollmentDataResolver;
-use Masso\Exports\EnrollmentsExport;
-use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Excel as ExcelWriter;
+use Maatwebsite\Excel\Facades\Excel;
+use Masso\Event;
+use Masso\EventTicket;
+use Masso\Exports\EnrollmentsExport;
+use Masso\Http\Requests\EventEnrollStoreRequest;
+use Masso\Log;
+use Masso\ParticipantCategory;
+use Masso\Services\Enrollment\ManualEnrollmentService;
+use Masso\Services\EnrollmentDataResolver;
 
 class EnrollController extends AdminController
 {
@@ -59,21 +61,63 @@ class EnrollController extends AdminController
     public function index(Request $request, $event)
     {
         $event = Event::where('id', $event)->firstOrFail();
-        $assistants = $event->assistants()->orderBy('created_at', 'DESC')->orderBy('id', 'DESC');
+        $filter = trim((string) $request->get('search', ''));
+        $categoryFilter = $request->get('category');
 
-        if( !empty($filter) ){
-            $assistants = $assistants->where('name', 'LIKE', '%'.$filter.'%')->limit(1000);
+        $assistantsQuery = $event->assistants()
+            ->select('events_enroll.*')
+            ->leftJoin('payments', 'payments.id', '=', 'events_enroll.payment_id')
+            ->leftJoin('customers', 'customers.id', '=', 'payments.customer_id')
+            ->with([
+                'ticket.categories',
+                'payment.customer',
+                'payment.coupon',
+                'payment.consents',
+                'payment.inputValues.eventInput',
+                'payment.transactions',
+                'paymentDetail.parent.ticket',
+                'participantCategory',
+                'cityRel.region.country',
+                'countryRel',
+                'nationalityCountry',
+            ])
+            ->orderBy('events_enroll.created_at', 'DESC')
+            ->orderBy('events_enroll.id', 'DESC');
+
+        if ($filter !== '') {
+            $like = '%' . $filter . '%';
+            $assistantsQuery->where(function ($q) use ($like) {
+                $q->whereRaw("COALESCE(NULLIF(customers.name, ''), NULLIF(payments.name, ''), events_enroll.name) LIKE ?", [$like])
+                    ->orWhereRaw("COALESCE(NULLIF(customers.lastname, ''), NULLIF(payments.lastname, ''), events_enroll.lastname) LIKE ?", [$like])
+                    ->orWhereRaw("CONCAT(COALESCE(NULLIF(customers.name, ''), NULLIF(payments.name, ''), events_enroll.name), ' ', COALESCE(NULLIF(customers.lastname, ''), NULLIF(payments.lastname, ''), events_enroll.lastname)) LIKE ?", [$like])
+                    ->orWhereRaw("COALESCE(NULLIF(customers.email, ''), NULLIF(payments.email, ''), events_enroll.email) LIKE ?", [$like]);
+            });
         }
 
-        if( isset($_GET['download'])){
-            $_assistant = $assistants->get();
+        if ($categoryFilter !== null && $categoryFilter !== '') {
+            if ($categoryFilter === 'asistente') {
+                $asistenteId = ParticipantCategory::where('slug', ParticipantCategory::DEFAULT_SLUG)->value('id');
+                $assistantsQuery->where(function ($q) use ($asistenteId) {
+                    $q->whereNull('events_enroll.participant_category_id');
+                    if ($asistenteId) {
+                        $q->orWhere('events_enroll.participant_category_id', $asistenteId);
+                    }
+                });
+            } elseif (ctype_digit((string) $categoryFilter)) {
+                $assistantsQuery->where('events_enroll.participant_category_id', (int) $categoryFilter);
+            }
+        }
+
+        if (isset($_GET['download'])) {
+            $_assistant = $assistantsQuery->get();
             $assistants = [];
             $invoices = [];
             $descriptions_invoices = [];
             $categories_invoices = [];
+            $participant_categories_invoices = [];
             $without_payment = [];
 
-            foreach( $_assistant as $a ):
+            foreach ($_assistant as $a):
                 // get data payment
                 $data_payment = [
                     'Folio'=>'',
@@ -95,25 +139,33 @@ class EnrollController extends AdminController
                     'gender' => ''
                 ];
 
-                $asistant_payment = $a->payment()->first();
-                if ($asistant_payment!==null && !in_array($asistant_payment->id, $invoices)) {
+                $asistant_payment = $a->payment;
+                if ($asistant_payment !== null && !in_array($asistant_payment->id, $invoices)) {
                     $invoices[] = $asistant_payment->id;
                     $hasEntries = $asistant_payment->details()->whereNotNull('parent_id')->exists();
-                    foreach($_assistant as $assis):
+                    foreach ($_assistant as $assis):
                         if ($asistant_payment->id == $assis->payment_id):
-                            $descriptions_invoices[$asistant_payment->id][] = $assis->ticket->name;
+                            $descriptions_invoices[$asistant_payment->id][] = $assis->ticket ? $assis->ticket->name : '';
+
+                            $pCatName = $assis->participantCategoryName();
+                            if (!in_array($pCatName, $participant_categories_invoices[$asistant_payment->id] ?? [])) {
+                                $participant_categories_invoices[$asistant_payment->id][] = $pCatName;
+                            }
+
                             // con entradas, la categoría es la de los principales
                             // (un complementario suele estar en varias)
-                            if ($hasEntries && $assis->ticket->isComplementary())
+                            if ($hasEntries && $assis->ticket && $assis->ticket->isComplementary())
                                 continue;
                             // un ticket puede estar en varias categorías
-                            foreach ($assis->ticket->categories as $ticketCategory)
-                                if (!in_array($ticketCategory->name, $categories_invoices[$asistant_payment->id] ?? []))
-                                    $categories_invoices[$asistant_payment->id][] = $ticketCategory->name;
+                            if ($assis->ticket) {
+                                foreach ($assis->ticket->categories as $ticketCategory)
+                                    if (!in_array($ticketCategory->name, $categories_invoices[$asistant_payment->id] ?? []))
+                                        $categories_invoices[$asistant_payment->id][] = $ticketCategory->name;
+                            }
                         endif;
                     endforeach;
 
-                    if ($asistant_payment!==null) {
+                    if ($asistant_payment !== null) {
                         $data_payment_ = [
                             'Folio' => '' . $asistant_payment->id,
                             'Fecha de Pago' => date('d-m-Y H:i', strtotime($asistant_payment->created_at)),
@@ -158,7 +210,7 @@ class EnrollController extends AdminController
                             $data_payment_['IP Consentimiento'] = $privacyConsent ? (string) $privacyConsent->ip_address : '';
                         }
 
-                        $payment_transaction = $a->payment()->first()->transactions()->first();
+                        $payment_transaction = $asistant_payment->transactions->first();
 
                         if ($payment_transaction !== null) {
                             $data_payment_['Tipo de Pago'] = $payment_transaction->typePayment();
@@ -176,17 +228,17 @@ class EnrollController extends AdminController
                         : $descriptions_invoices[$asistant_payment->id];
 
                     $enr = [
-                        'Evento'=>$event->name,
-                        'Ticket'=>implode('  ||  ', $tickets),
-                        'Categoría'=>implode('  ||  ', $categories_invoices[$asistant_payment->id] ?? []),
-                        // 'Ticket'=>$a->ticket->name,
-                        'Origen'=>'Compra',
-                        'Fecha Inscripcion'=>date('d-m-Y H:i', strtotime($a->created_at)),
-                        'Nombre'=>$a->name,
-                        'Apellido'=>$a->lastname,
-                        'RUT'=> $a->rut_print,
-                        'DNI / Pasaporte'=>$a->passport,
-                        'Email'=>$a->email,
+                        'Evento' => $event->name,
+                        'Ticket' => implode('  ||  ', is_array($tickets) ? $tickets : []),
+                        'Categoría' => implode('  ||  ', $categories_invoices[$asistant_payment->id] ?? []),
+                        'Categoría Participante' => implode('  ||  ', $participant_categories_invoices[$asistant_payment->id] ?? [ParticipantCategory::DEFAULT_NAME]),
+                        'Origen' => $asistant_payment->isManual() ? 'Agregado manualmente' : 'Compra',
+                        'Fecha Inscripcion' => date('d-m-Y H:i', strtotime($a->created_at)),
+                        'Nombre' => $a->name,
+                        'Apellido' => $a->lastname,
+                        'RUT' => $a->rut_print,
+                        'DNI / Pasaporte' => $a->passport,
+                        'Email' => $a->email,
                         'Nacionalidad' => $a->nationalityCountry ? $a->nationalityCountry->name : null,
                         'País' => $a->deepCountry ? $a->deepCountry->name : null,
                         'Región' => $a->cityRel ? $a->cityRel->region->name : null,
@@ -214,16 +266,17 @@ class EnrollController extends AdminController
                     // antiguos): una fila por inscrito, al final para que el
                     // orden de columnas siga saliendo de una compra.
                     $without_payment[] = array_merge([
-                        'Evento'=>$event->name,
-                        'Ticket'=>$a->ticket ? $a->ticket->name : '',
-                        'Categoría'=>$a->ticket ? $a->ticket->categories->pluck('name')->implode('  ||  ') : '',
-                        'Origen'=>$a->isManual() ? 'Agregado manualmente' : 'Registro sin pago',
-                        'Fecha Inscripcion'=>date('d-m-Y H:i', strtotime($a->created_at)),
-                        'Nombre'=>$a->name,
-                        'Apellido'=>$a->lastname,
-                        'RUT'=> $a->rut_print,
-                        'DNI / Pasaporte'=>$a->passport,
-                        'Email'=>$a->email,
+                        'Evento' => $event->name,
+                        'Ticket' => $a->ticket ? $a->ticket->name : '',
+                        'Categoría' => $a->ticket ? $a->ticket->categories->pluck('name')->implode('  ||  ') : '',
+                        'Categoría Participante' => $a->participantCategoryName(),
+                        'Origen' => $a->isManual() ? 'Agregado manualmente' : 'Registro sin pago',
+                        'Fecha Inscripcion' => date('d-m-Y H:i', strtotime($a->created_at)),
+                        'Nombre' => $a->name,
+                        'Apellido' => $a->lastname,
+                        'RUT' => $a->rut_print,
+                        'DNI / Pasaporte' => $a->passport,
+                        'Email' => $a->email,
                         'Nacionalidad' => $a->nationalityCountry ? $a->nationalityCountry->name : null,
                         'País' => $a->deepCountry ? $a->deepCountry->name : null,
                         'Región' => $a->cityRel ? $a->cityRel->region->name : null,
@@ -232,6 +285,11 @@ class EnrollController extends AdminController
                 }
             endforeach;
             $assistants = array_merge($assistants, $without_payment);
+
+            if (empty($assistants)) {
+                \Session::flash('error_alert', 'No hay inscritos para exportar con los filtros actuales.');
+                return \Redirect::route('enrolls.index', $event->id);
+            }
 
             // Paso 1: Capturar el orden original de claves del primer asistente
             $baseKeys = array_keys(reset($assistants));
@@ -325,7 +383,7 @@ class EnrollController extends AdminController
             $normalized = array_map(function ($row) {
                 return $this->upperRow($row);
             }, $normalized);
-            
+
             // Debug detallado para detectar corrimientos de columnas
             if (isset($_GET['debug']) && $_GET['debug'] == 1) {
                 echo '<pre>';
@@ -344,105 +402,161 @@ class EnrollController extends AdminController
 
             return Excel::download(
                 new EnrollmentsExport($rowsForExport, $headings),
-                'inscritos-'.$event->name.'.xls',
+                'inscritos-' . $event->name . '.xls',
                 ExcelWriter::XLS
             );
-
         }
 
-        $assistants = $assistants->get();
+        $assistants = $assistantsQuery->get();
 
         $sum_payments = 0;
         $folio_total = [];
 
-        foreach($assistants as $key => $assistant):
-            try {
-                if (!in_array($assistant->payment()->first()->id, $folio_total)) {
-                    $folio_total[$assistant->payment()->first()->id] = $assistant->payment()->first()->amount;
-                }
-            } catch (\Exception $e) {
-                $sum_payments += 0;
+        foreach ($assistants as $assistant):
+            $p = $assistant->payment;
+            if ($p && !array_key_exists($p->id, $folio_total)) {
+                $folio_total[$p->id] = (int) $p->amount;
             }
         endforeach;
 
-        foreach($folio_total as $key => $value) {
+        foreach ($folio_total as $value) {
             $sum_payments += $value;
         }
 
-        $total_format = number_format($sum_payments,0,',','.');
+        $total_format = number_format($sum_payments, 0, ',', '.');
         $title = 'Listado de Asistentes';
 
         // Con entradas, los complementarios también son inscritos: personas =
         // inscritos que no cuelgan de otra entrada.
         $people = null;
         if ($event->usesEntries()) {
-            $assistants->load('paymentDetail');
             $people = $assistants->filter(fn ($a) => !$a->paymentDetail || !$a->paymentDetail->parent_id)->count();
         }
 
-        return view('admin.general.enroll.index', compact('event', 'assistants', 'title', 'total_format', 'people'));
+        $categories = ParticipantCategory::ordered()->get();
+
+        return view('admin.general.enroll.index', compact(
+            'event',
+            'assistants',
+            'title',
+            'total_format',
+            'people',
+            'categories',
+            'categoryFilter'
+        ));
     }
 
-
-	public function create( $event )
+    public function create($event)
     {
         $event = Event::where('id', $event)->firstOrFail();
         $title = 'Crear Asistente';
+        $categories = ParticipantCategory::active()->ordered()->get();
+        $tickets = $event->tickets()->withCount(EventTicket::soldCountQuery())->get();
+        $inputs = $event->inputs()->get();
 
-        return view('admin.general.enroll.create', compact('title', 'event'));
+        return view('admin.general.enroll.create', compact('title', 'event', 'categories', 'tickets', 'inputs'));
     }
 
-
-	public function store( EventEnrollStoreRequest $request, $event )
+    public function store(EventEnrollStoreRequest $request, $event, ManualEnrollmentService $service)
     {
         $event = Event::where('id', $event)->firstOrFail();
-    	$data = $request->all();
 
+        try {
+            $result = $service->create($event, $request->all(), $request);
+            $payment = $result['payment'];
+            $customer = $result['customer'];
 
-    	if( $event->assistants()->create( $data ) ):
-            Log::create(['area'=>'Inscritos', 'module'=>'Asistentes', 'action'=>'Creó asistente '.$data['name'], 'user_id'=>\Auth::user()->id]);
-    		\Session::flash('success_alert', 'El asistente ha sido inscrito exitosamente.');
+            $category = ParticipantCategory::find($request->input('participant_category_id'));
+            $categoryLabel = $category ? $category->name : ParticipantCategory::DEFAULT_NAME;
+
+            Log::create([
+                'area' => 'Inscritos',
+                'module' => 'Asistentes',
+                'action' => 'Creó inscripción manual #' . $payment->id . ' (' . $categoryLabel . ') para ' . $customer->email,
+                'user_id' => \Auth::user()->id,
+            ]);
+
+            $emailNote = $payment->notified === 0
+                ? ' El correo de confirmación quedó en cola para envío.'
+                : ' Sin envío de correo (opción desmarcada).';
+
+            \Session::flash('success_alert', 'El asistente ha sido inscrito exitosamente.' . $emailNote);
             return \Redirect::route('enrolls.index', $event->id);
-    	endif;
-
-    	\Session::flash('error_alert', 'Ocurrió un error al procesar la operación. Favor intente nuevamente');
-        return \Redirect::back()->withInput();
-
+        } catch (\Throwable $e) {
+            \Log::error('Error creando inscripción manual: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            \Session::flash('error_alert', 'Ocurrió un error al procesar la operación. Favor intente nuevamente.');
+            return \Redirect::back()->withInput();
+        }
     }
 
-
-
-	public function show($event, $id)
+    public function show($event, $id)
     {
         $event = Event::where('id', $event)->firstOrFail();
-        $assistant = $event->assistants()->where('id', $id)->first();
+        $assistant = $event->assistants()
+            ->with(['payment.customer', 'payment.inputValues.eventInput', 'paymentDetail', 'participantCategory', 'ticket', 'cityRel.region.country', 'countryRel', 'nationalityCountry'])
+            ->where('id', $id)
+            ->first();
 
-        if( empty($assistant) )
+        if (empty($assistant)) {
             abort(404);
+        }
 
         $assistant->processData();
-        $title = 'Ficha Asistente '.$event->name;
-        return view('admin.general.enroll.show', compact('event','title','assistant'));
+        $title = 'Ficha Asistente ' . $event->name;
+
+        $categories = ParticipantCategory::active()->ordered()->get();
+        if ($assistant->participantCategory && !$categories->contains('id', $assistant->participantCategory->id)) {
+            $categories->push($assistant->participantCategory);
+        }
+
+        return view('admin.general.enroll.show', compact('event', 'title', 'assistant', 'categories'));
     }
 
-
-    public function destroy($event, $id)
+    public function updateCategory(Request $request, $event, $id, ManualEnrollmentService $service)
     {
-        // Antes este método borraba/archivaba un Event usando el ID del
-        // inscrito (la ruta que lo llama pasaba $assistant->id como si
-        // fuera un Event) — nunca eliminaba al inscrito realmente.
         $event = Event::where('id', $event)->firstOrFail();
-        $assistant = $event->assistants()->where('id', $id)->first();
+        $assistant = $event->assistants()->where('id', $id)->firstOrFail();
 
-        if( empty($assistant) ):
+        $validated = $request->validate([
+            'participant_category_id' => 'required|exists:participant_categories,id',
+        ]);
+
+        $categoryId = (int) $validated['participant_category_id'];
+        $category = ParticipantCategory::findOrFail($categoryId);
+
+        $service->updateCategory($assistant, $categoryId);
+
+        Log::create([
+            'area' => 'Inscritos',
+            'module' => 'Asistentes',
+            'action' => 'Actualizó categoría de inscrito #' . $assistant->id . ' a ' . $category->name,
+            'user_id' => \Auth::user()->id,
+        ]);
+
+        \Session::flash('success_alert', 'Categoría actualizada a «' . $category->name . '».');
+        return \Redirect::route('enrolls.show', [$event->id, $assistant->id]);
+    }
+
+    public function destroy($event, $id, ManualEnrollmentService $service)
+    {
+        $event = Event::where('id', $event)->firstOrFail();
+        $assistant = $event->assistants()->with(['payment', 'paymentDetail.ticket'])->where('id', $id)->first();
+
+        if (empty($assistant)) {
             \Session::flash('error_alert', 'No se encontró el inscrito indicado.');
             return \Redirect::back()->withInput();
-        endif;
+        }
 
-        Log::create(['area'=>'Inscritos', 'module'=>'Asistentes', 'action'=>'Eliminó al inscrito '.$assistant->getName(), 'user_id'=>\Auth::user()->id]);
-        $assistant->delete();
+        Log::create([
+            'area' => 'Inscritos',
+            'module' => 'Asistentes',
+            'action' => 'Eliminó al inscrito ' . $assistant->getName(),
+            'user_id' => \Auth::user()->id,
+        ]);
 
-		\Session::flash('success_alert', 'El inscrito ha sido eliminado exitosamente.');
+        $service->deleteEnrollment($assistant);
+
+        \Session::flash('success_alert', 'El inscrito ha sido eliminado exitosamente.');
         return \Redirect::route('enrolls.index', $event->id);
     }
 }

@@ -9,7 +9,7 @@ class EventEnroll extends Model
 	use SoftDeletes;
 
     protected $table = 'events_enroll';
-    protected $fillable = ['event_id','name','lastname','passport','email','phone','profession','speciality','workplace','city','country','data','data_json','ticket_id','payment_id','payment_detail_id'];
+    protected $fillable = ['event_id','name','lastname','passport','email','phone','profession','speciality','workplace','city','country','data','data_json','ticket_id','payment_id','payment_detail_id','participant_category_id'];
     protected $primaryKey = 'id';
 
     protected $casts = [
@@ -34,6 +34,20 @@ class EventEnroll extends Model
     public function paymentDetail()
     {
         return $this->belongsTo('Masso\PaymentDetail', 'payment_detail_id', 'id')->withTrashed();
+    }
+
+    public function participantCategory()
+    {
+        return $this->belongsTo(ParticipantCategory::class, 'participant_category_id', 'id')->withTrashed();
+    }
+
+    public function participantCategoryName(): string
+    {
+        if (!$this->participant_category_id && !$this->relationLoaded('participantCategory')) {
+            return ParticipantCategory::DEFAULT_NAME;
+        }
+
+        return $this->participantCategory ? $this->participantCategory->name : ParticipantCategory::DEFAULT_NAME;
     }
 
     /**
@@ -62,13 +76,17 @@ class EventEnroll extends Model
     }
 
     /**
-     * Agregado desde el admin ("Inscribir Asistente"): sin pago real
-     * (payment_id queda en 0) y sin data. Los registros sin pago de
-     * 2019-2020 sí guardaban data, así que no cuentan como manuales.
+     * Agregado desde el admin ("Inscribir Asistente"):
+     * - Nuevo flujo: Payment con managment = 'manual'.
+     * - Flujo legado: sin pago real (payment_id = 0) y sin data.
      */
     public function isManual()
     {
-        return !$this->payment && empty($this->getRawOriginal('data'));
+        if ($this->payment) {
+            return $this->payment->isManual();
+        }
+
+        return empty($this->getRawOriginal('data'));
     }
 
     public function cityRel()

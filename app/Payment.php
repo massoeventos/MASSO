@@ -4,6 +4,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Log;
+use Masso\Mail\ManualEnrollmentConfirmation;
 use Masso\Mail\OrderPayment;
 use Masso\Mail\OrderTransferPayment;
 use Masso\Services\LegacySerializedData;
@@ -70,6 +71,9 @@ class Payment extends Model
 
     public static $BILLING_METHOD_RECEIPT = 'receipt';
     public static $BILLING_METHOD_INVOICE = 'invoice';
+
+    public const MANAGMENT_MANUAL = 'manual';
+    public const MANAGMENT_FREE = 'free';
 
     public static function getRutPrint($rut){
         if (strlen($rut) >= 8) {
@@ -261,9 +265,47 @@ class Payment extends Model
         return $this->belongsTo(Coupon::class)->withTrashed();
     }
 
+    public function enrolls()
+    {
+        return $this->hasMany(EventEnroll::class, 'payment_id', 'id');
+    }
+
+    public function isManual(): bool
+    {
+        return $this->managment === self::MANAGMENT_MANUAL;
+    }
+
+    public function canEmitDte(): bool
+    {
+        return $this->status === 'pagado'
+            && empty($this->dte)
+            && (int) $this->amount > 0
+            && !$this->isManual();
+    }
+
+    public function participantCategoryName(): ?string
+    {
+        foreach ($this->enrolls as $enroll) {
+            if ($enroll->participantCategory) {
+                return $enroll->participantCategory->name;
+            }
+        }
+
+        return $this->isManual() ? ParticipantCategory::DEFAULT_NAME : null;
+    }
+
     public function getCanal()
     {
-        return $this->managment == 'webpay' ? 'WebPay' : 'Transferencia';
+        switch ($this->managment) {
+            case 'webpay':
+                return 'WebPay';
+            case self::MANAGMENT_FREE:
+                return 'Gratuito';
+            case self::MANAGMENT_MANUAL:
+                return 'Inscripción manual';
+            default:
+                return 'Transferencia';
+        }
     }
 
     public function getGenderLabel()
@@ -333,12 +375,18 @@ class Payment extends Model
 
         foreach ($payments as $payment) {
             try {
-                if (filter_var($payment->email, FILTER_VALIDATE_EMAIL)) {
-                    \Mail::to($payment->email)->send(new OrderPayment($payment));
-                }
+                if ($payment->isManual()) {
+                    if (filter_var($payment->email, FILTER_VALIDATE_EMAIL)) {
+                        \Mail::to($payment->email)->send(new ManualEnrollmentConfirmation($payment));
+                    }
+                } else {
+                    if (filter_var($payment->email, FILTER_VALIDATE_EMAIL)) {
+                        \Mail::to($payment->email)->send(new OrderPayment($payment));
+                    }
 
-                if (App::environment() === 'production') {
-                    \Mail::to('pagos@massoeventos.cl')->send(new OrderPayment($payment));
+                    if (App::environment() === 'production') {
+                        \Mail::to('pagos@massoeventos.cl')->send(new OrderPayment($payment));
+                    }
                 }
 
                 $payment->notified = 1;
@@ -372,8 +420,10 @@ class Payment extends Model
 
     public function updateTicketStock()
     {
-        foreach($this->details as $item) {
-            $item->ticket()->decrement('stock');
+        foreach ($this->details as $item) {
+            if ($item->consumes_capacity !== false) {
+                $item->ticket()->decrement('stock');
+            }
         }
     }
 

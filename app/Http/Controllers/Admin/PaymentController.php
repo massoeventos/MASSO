@@ -27,6 +27,7 @@ class PaymentController extends AdminController
         $filter  = $request->get('search');
         $status = $request->get('status', null);
         $event = $request->get('event', null);
+        $includeManual = $request->boolean('include_manual');
 
         // Un pago vinculado a un Customer (Bloque 3) deja name/lastname en
         // NULL en la propia fila -- el dato real vive en customers, y el
@@ -37,6 +38,13 @@ class PaymentController extends AdminController
         $payments = Payment::select('payments.*')
             ->leftJoin('customers', 'customers.id', '=', 'payments.customer_id')
             ->orderBy('payments.created_at', 'DESC');
+
+        if (!$includeManual) {
+            $payments->where(function ($query) {
+                $query->whereNull('payments.managment')
+                    ->orWhere('payments.managment', '!=', Payment::MANAGMENT_MANUAL);
+            });
+        }
 
         if( !is_null($filter) && $filter!='' )
             $payments = $payments->where(function($query) use ($filter) {
@@ -62,7 +70,7 @@ class PaymentController extends AdminController
         $events = Event::orderBy('name', 'desc')->pluck('name', 'id');
 
         $title = 'Listado de Pagos';
-        return view('admin.general.payments.index', compact('payments', 'title', 'events', 'event') );
+        return view('admin.general.payments.index', compact('payments', 'title', 'events', 'event', 'includeManual') );
     }
 
     public function searchFolio(Request $request)
@@ -79,7 +87,7 @@ class PaymentController extends AdminController
         $events = Event::where('status', '1')->orderBy('name', 'desc')->pluck('name', 'id');
 
         $title = 'Listado de Pagos';
-        return view('admin.general.payments.index', compact('payments', 'title', 'events', 'event') );
+        return view('admin.general.payments.index', compact('payments', 'title', 'events', 'event', 'includeManual') );
     }
 
     public function dte( $id ){
@@ -88,6 +96,11 @@ class PaymentController extends AdminController
 
         if( empty($payment) ):
             \Session::flash('error_alert', 'Ocurrió un error al procesar la operación. Favor intente nuevamente');
+            return \Redirect::back()->withInput();
+        endif;
+
+        if( !$payment->canEmitDte() ):
+            \Session::flash('error_alert', 'No se puede emitir boleta electrónica para una inscripción manual, gratuita o ya emitida.');
             return \Redirect::back()->withInput();
         endif;
 
@@ -183,6 +196,11 @@ class PaymentController extends AdminController
 
         if( empty($payment) ):
             \Session::flash('error_alert', 'Ocurrió un error al procesar la operación. Favor intente nuevamente');
+            return \Redirect::back()->withInput();
+        endif;
+
+        if( !$payment->canEmitDte() ):
+            \Session::flash('error_alert', 'No se puede emitir boleta electrónica para una inscripción manual, gratuita o ya emitida.');
             return \Redirect::back()->withInput();
         endif;
 
@@ -288,6 +306,19 @@ class PaymentController extends AdminController
         if( !isset($payments) || empty($payments) ){
             \Session::flash('error_alert', 'Debe seleccionar al menos un pago para procesar.');
             return \Redirect::back()->withInput();
+        }
+
+        $payments = Payment::whereIn('id', $payments)
+            ->get()
+            ->filter(fn ($p) => $p->canEmitDte())
+            ->pluck('id')
+            ->all();
+
+        if (empty($payments)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Ninguno de los pagos seleccionados es elegible para emitir boleta.',
+            ], 422);
         }
 
         // Search if there payment exist in database before create task

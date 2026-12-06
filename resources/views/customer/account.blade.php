@@ -91,13 +91,13 @@
 
 <div class="row page-titles">
     <div class="col-md-5 align-self-center">
-        <h4 class="text-themecolor">Mis Compras</h4>
+        <h4 class="text-themecolor">Mis Inscripciones y Compras</h4>
     </div>
     <div class="col-md-7 align-self-center text-right">
         <div class="d-flex justify-content-end align-items-center">
             <ol class="breadcrumb d-none d-lg-flex">
                 <li class="breadcrumb-item"><a href="{{ route('customer.account') }}">Mi Cuenta</a></li>
-                <li class="breadcrumb-item active">Mis Compras</li>
+                <li class="breadcrumb-item active">Mis Inscripciones y Compras</li>
             </ol>
         </div>
     </div>
@@ -114,10 +114,10 @@
         <div class="card">
             <div class="card-body">
                 <h4 class="card-title">Hola, {{ $customer->name ?: $customer->email }}</h4>
-                <h6 class="card-subtitle mb-3">Este es el historial de tus compras hechas con esta cuenta.</h6>
+                <h6 class="card-subtitle mb-3">Este es el historial de tus inscripciones y compras hechas con esta cuenta.</h6>
 
                 @if($payments->isEmpty())
-                    <p class="text-muted mb-0">Todavía no tienes compras asociadas a esta cuenta. Tu historial empieza a partir de tu primera compra con este correo.</p>
+                    <p class="text-muted mb-0">Todavía no tienes inscripciones ni compras asociadas a esta cuenta.</p>
                 @else
                     @foreach($payments as $payment)
                         @php
@@ -147,8 +147,14 @@
                                         @endif
                                     </div>
                                     <div class="text-right">
-                                        <span class="badge badge-{{ $statusClass }}">{{ $statusLabel }}</span>
-                                        <div>${{ number_format($payment->amount, 0, ',', '.') }}</div>
+                                        @if($payment->isManual())
+                                            <span class="badge badge-success">Inscrito</span>
+                                            <span class="badge badge-info">{{ $payment->participantCategoryName() }}</span>
+                                            <div class="text-muted">Sin costo</div>
+                                        @else
+                                            <span class="badge badge-{{ $statusClass }}">{{ $statusLabel }}</span>
+                                            <div>${{ number_format($payment->amount, 0, ',', '.') }}</div>
+                                        @endif
                                         @if($payment->status === 'pending')
                                             <form method="POST" action="{{ route('customer.payment.retry', $payment->id, false) }}" class="mb-0">
                                                 @csrf

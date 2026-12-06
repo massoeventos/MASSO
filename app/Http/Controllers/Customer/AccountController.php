@@ -179,7 +179,7 @@ class AccountController extends Controller
         $customer = Auth::guard('customer')->user();
 
         $payments = Payment::where('customer_id', $customer->id)
-            ->with('details.ticket', 'event')
+            ->with('details.ticket', 'event', 'enrolls.participantCategory')
             ->orderByDesc('created_at')
             ->get();
 

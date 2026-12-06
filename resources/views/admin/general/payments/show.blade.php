@@ -122,6 +122,14 @@
                                                 {{ $payment->getCanal() }}
                                             </span>
                                         </div>
+                                        @if ($payment->isManual())
+                                            <div class="col-md-12">
+                                                <label class="m-t-10">Categoría de Participante</label>
+                                                <span class="form-control text-uppercase">
+                                                    {{ $payment->participantCategoryName() }}
+                                                </span>
+                                            </div>
+                                        @endif
                                         @if ($payment->coupon)
                                             <div class="col-md-6">
                                                 <label class="m-t-10">Cupón aplicado ({{ $payment->discount_percentage }}%)</label>
@@ -310,6 +318,12 @@
                                             </div>
                                             <div class="col-12 text-right">
                                                 <a href="{{ route('payments.dte', $payment->id) }}" class="btn btn-success"><i class="fa fa-pdf"></i> Descargar {{ $payment->dte }}</a>
+                                            </div>
+                                        @elseif( $payment->isManual() || (int) $payment->amount <= 0 )
+                                            <div class="col-12">
+                                                <div class="alert alert-secondary mb-0">
+                                                    Esta inscripción no requiere emisión de boleta electrónica ($0 / inscripción manual).
+                                                </div>
                                             </div>
                                         @else
                                             <form class="row" action="{{ route('payments.ticket', $payment->id) }}" method="POST">
