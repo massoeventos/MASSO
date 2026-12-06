@@ -41,6 +41,8 @@
                         @php
                             $autofill = (isset($autofill) && is_array($autofill)) ? $autofill : [];
                             $initialPoMode = old('po_input_mode', 'number');
+                            $initialNationalityId = old('nationality_country_id', $autofill['nationality_country_id'] ?? null);
+                            $initialIsChile = isset($chile) && (string) $initialNationalityId === (string) $chile->id;
                         @endphp
 
                         <input type="hidden" name="payment" id="payment-method-input" value="">
@@ -58,6 +60,23 @@
                         <div class="col-md-12 form-group">
                             <label>Email</label>
                             <input type="email" name="email" value="{{ old('email', $autofill['email'] ?? null) }}" class="form-control" placeholder="Indica acá tu correo electrónico." autocomplete="off" required>
+                        </div>
+                        <div class="col-md-6 form-group">
+                            <label>Nacionalidad</label>
+                            <select name="nationality_country_id" id="nationality-select" class="form-control {{ $errors->has('nationality_country_id') ? 'is-invalid' : '' }}" autocomplete="off" required>
+                                <option value="">Seleccione un país</option>
+                                @foreach($countries as $id => $country)
+                                    <option value="{{ $id }}" {{ (string) $initialNationalityId === (string) $id ? 'selected' : '' }}>{{ $country }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="col-md-6 form-group {{ $initialIsChile ? '' : 'd-none' }}" id="rut-group">
+                            <label>RUT</label>
+                            <input type="text" name="rut" id="rut-input" value="{{ old('rut', $autofill['rut'] ?? null) }}" class="form-control {{ $errors->has('rut') ? 'is-invalid' : '' }}" placeholder="Ej: 12345678-9" maxlength="11" autocomplete="off" {{ $initialIsChile ? 'required' : 'disabled' }}>
+                        </div>
+                        <div class="col-md-6 form-group {{ $initialIsChile ? 'd-none' : '' }}" id="passport-group">
+                            <label>DNI / Pasaporte</label>
+                            <input type="text" name="passport" id="passport-input" value="{{ old('passport', $autofill['passport'] ?? null) }}" class="form-control {{ $errors->has('passport') ? 'is-invalid' : '' }}" placeholder="Indica tu DNI o pasaporte." maxlength="50" autocomplete="off" {{ $initialIsChile ? 'disabled' : 'required' }}>
                         </div>
                         <div class="col-md-12 form-group">
                             <label>Evento</label>
@@ -290,7 +309,99 @@
         const paymentButtons = document.querySelectorAll('.payment-trigger');
         const paymentMethodInput = document.getElementById('payment-method-input');
         const amountInput = document.querySelector('input[name="amount"]');
+        const CHILE_ID = '{{ $chile->id }}';
+        const nationalitySelect = document.getElementById('nationality-select');
+        const rutGroup = document.getElementById('rut-group');
+        const rutInput = document.getElementById('rut-input');
+        const passportGroup = document.getElementById('passport-group');
+        const passportInput = document.getElementById('passport-input');
         const eventTermsMap = @json($events->mapWithKeys(fn ($ev) => [$ev->id => html_entity_decode((string) $ev->terms_and_conditions)]));
+
+        function removeInvalidRutCharacters(input) {
+            input.value = input.value.replace(/[^0-9Kk-]/g, '').slice(0, 11);
+        }
+
+        function validarRUT(rut) {
+            rut = String(rut || '').replace(/\s|-/g, '');
+            if (!/^\d{7,9}[0-9Kk]$/.test(rut)) {
+                return false;
+            }
+            const cuerpo = rut.slice(0, -1);
+            const dv = rut.slice(-1).toUpperCase();
+            let suma = 0;
+            let multiplo = 2;
+            for (let i = cuerpo.length - 1; i >= 0; i--) {
+                suma += parseInt(cuerpo.charAt(i), 10) * multiplo;
+                multiplo = multiplo === 7 ? 2 : multiplo + 1;
+            }
+            let dvEsperado = 11 - (suma % 11);
+            dvEsperado = dvEsperado === 11 ? '0' : dvEsperado === 10 ? 'K' : dvEsperado.toString();
+            return dv === dvEsperado;
+        }
+
+        function validateRutField() {
+            if (!rutInput || rutInput.disabled) return;
+            const isValid = rutInput.value ? validarRUT(rutInput.value) : true;
+            if (isValid) {
+                rutInput.classList.remove('is-invalid');
+                rutInput.setCustomValidity('');
+            } else {
+                rutInput.classList.add('is-invalid');
+                rutInput.setCustomValidity('El RUT es inválido');
+            }
+        }
+
+        function toggleRutPassportFields(nationalityCountryId, clearInactive) {
+            const isChile = String(nationalityCountryId) === String(CHILE_ID);
+
+            if (rutGroup && passportGroup) {
+                rutGroup.classList.toggle('d-none', !isChile);
+                passportGroup.classList.toggle('d-none', isChile);
+            }
+
+            if (rutInput) {
+                rutInput.disabled = !isChile;
+                rutInput.required = isChile;
+                if (!isChile) {
+                    rutInput.classList.remove('is-invalid');
+                    rutInput.setCustomValidity('');
+                    if (clearInactive) rutInput.value = '';
+                } else {
+                    validateRutField();
+                }
+            }
+
+            if (passportInput) {
+                passportInput.disabled = isChile;
+                passportInput.required = !isChile;
+                if (isChile) {
+                    passportInput.classList.remove('is-invalid');
+                    passportInput.setCustomValidity('');
+                    if (clearInactive) passportInput.value = '';
+                }
+            }
+        }
+
+        if (rutInput) {
+            rutInput.addEventListener('input', function () {
+                removeInvalidRutCharacters(rutInput);
+                validateRutField();
+            });
+        }
+
+        if (passportInput) {
+            passportInput.addEventListener('input', function () {
+                passportInput.classList.remove('is-invalid');
+            });
+        }
+
+        if (nationalitySelect) {
+            nationalitySelect.addEventListener('change', function () {
+                nationalitySelect.classList.remove('is-invalid');
+                toggleRutPassportFields(this.value, true);
+            });
+            toggleRutPassportFields(nationalitySelect.value, false);
+        }
         const sponsorConsentWrapper = document.getElementById('group-sponsor-consent-wrapper');
         const sponsorConsentInput = document.getElementById('group_check_marketing_auspiciadores');
         const groupTermsLink = document.getElementById('group-terms-link');

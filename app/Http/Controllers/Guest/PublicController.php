@@ -1215,12 +1215,21 @@ class PublicController extends Controller
         $events = Event::where('status', 1)->get(); // Solo eventos activos
         $lang = isset($_GET['english']) ? 'eng' : 'esp';
 
+        $countries = Country::orderBy('is_other')
+            ->orderBy('name')
+            ->get()
+            ->mapWithKeys(function ($country) use ($lang) {
+                return [$country->id => $country->getTranslatedName($lang)];
+            });
+
+        $chile = Country::where('name', Country::$CHILE_NAME)->firstOrFail();
+
         // Autocompletado por dispositivo removido (ver register(), mismo
         // motivo) -- este formulario de pagos grupales no tiene paso de
         // identificación por OTP, así que simplemente no autocompleta nada.
         $autofill = [];
 
-        return view('guest.payment', compact('title', 'events', 'lang', 'autofill'));
+        return view('guest.payment', compact('title', 'events', 'lang', 'autofill', 'countries', 'chile'));
     }
 
     public function getTicketsByEvent($eventId)
@@ -1240,10 +1249,23 @@ class PublicController extends Controller
      */
     public function processPay(Request $request)
     {
+        $chile = Country::where('name', Country::$CHILE_NAME)->firstOrFail();
+        $isChile = (string) $request->input('nationality_country_id') === (string) $chile->id;
+
+        if ($request->filled('rut')) {
+            $request->merge(['rut' => strtoupper(preg_replace('/[^0-9Kk]/', '', $request->input('rut')))]);
+        }
+        if ($request->filled('passport')) {
+            $request->merge(['passport' => trim((string) $request->input('passport'))]);
+        }
+
         $validator = Validator::make($request->all(), [
             'name'    => 'required|string|max:100',
             'lastname'  => 'required|string|max:100',
             'email'     => 'required|email|max:255',
+            'nationality_country_id' => 'required|exists:countries,id',
+            'rut' => $isChile ? 'required|valid_rut' : 'nullable|string|max:20',
+            'passport' => !$isChile ? 'required|string|max:50' : 'nullable|string|max:50',
             'ticket_id' => 'required|exists:events_tickets,id',
             'payment'   => 'required|in:webpay,transfer',
             'amount'    => 'required',
@@ -1255,8 +1277,13 @@ class PublicController extends Controller
             'accept_marketing_masso' => 'nullable|boolean',
             'accept_sponsor_sharing' => 'nullable|boolean',
         ], [
+            'rut.required' => 'El campo RUT es obligatorio.',
             'accept_terms_privacy.required' => 'Debes aceptar los Términos y Condiciones y la Política de Privacidad para continuar.',
             'accept_terms_privacy.accepted' => 'Debes aceptar los Términos y Condiciones y la Política de Privacidad para continuar.',
+        ], [
+            'nationality_country_id' => 'nacionalidad',
+            'rut' => 'RUT',
+            'passport' => 'DNI / pasaporte',
         ]);
 
         if ($validator->fails()) {
@@ -1264,6 +1291,8 @@ class PublicController extends Controller
         }
 
         $data = $request->all();
+        $data['rut'] = $isChile ? $request->input('rut') : null;
+        $data['passport'] = !$isChile ? $request->input('passport') : null;
         $ticket_id = $data['ticket_id'];
         $payment_type = $data['payment'];
 
