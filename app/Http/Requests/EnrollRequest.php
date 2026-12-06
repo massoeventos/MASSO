@@ -73,6 +73,10 @@ class EnrollRequest extends FormRequest
             'invoice_data.city' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:100',
             'invoice_data.phone' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:20',
             'invoice_data.note' => 'nullable|string|max:400',
+
+            'accept_terms_privacy' => 'required|accepted',
+            'accept_marketing_masso' => 'nullable|boolean',
+            'accept_sponsor_sharing' => 'nullable|boolean',
         ];
 
         $chile = Country::where('name', Country::$CHILE_NAME)->firstOrFail();
@@ -188,6 +192,9 @@ class EnrollRequest extends FormRequest
             'invoice_data.note' => 'observación',
             'ticket_document.*' => 'documento del ticket',
             'ticket_quantity.*' => 'cantidad',
+            'accept_terms_privacy' => 'términos, condiciones y política de privacidad',
+            'accept_marketing_masso' => 'comunicaciones de Masso Eventos',
+            'accept_sponsor_sharing' => 'cesión de datos a auspiciadores',
         ];
 
         $uri = explode('/', $_SERVER['REQUEST_URI']);
@@ -203,8 +210,15 @@ class EnrollRequest extends FormRequest
 
     public function messages()
     {
+        $eng = $this->input('checkout_lang') === 'eng';
+        $consentMessage = $eng
+            ? 'You must accept the Terms and Conditions and Privacy Policy to continue.'
+            : 'Debes aceptar los Términos y Condiciones y la Política de Privacidad para continuar.';
+
         return [
             'invoice_data.*.required_if' => 'El campo :attribute es obligatorio para emitir factura.',
+            'accept_terms_privacy.required' => $consentMessage,
+            'accept_terms_privacy.accepted' => $consentMessage,
         ];
     }
 

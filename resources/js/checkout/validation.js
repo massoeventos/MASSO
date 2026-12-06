@@ -17,7 +17,12 @@ export function errorKey(name) {
 
 function messageFor(el) {
     const v = el.validity;
-    if (v.valueMissing) return el.type === 'file' ? t('requiredFile') : t('required');
+    if (v.valueMissing) {
+        if (el.type === 'checkbox' && el.name === 'accept_terms_privacy') {
+            return t('consentRequiredError');
+        }
+        return el.type === 'file' ? t('requiredFile') : t('required');
+    }
     if (v.typeMismatch && el.type === 'email') return t('invalidEmail');
     if (v.tooLong) return t('tooLong', el.maxLength);
     if (v.customError) return el.validationMessage;

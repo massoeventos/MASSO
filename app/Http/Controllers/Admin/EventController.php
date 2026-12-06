@@ -292,6 +292,7 @@ class EventController extends AdminController
             'terms_and_conditions',
             'terms_and_conditions_eng',
             'allow_bank_transfer',
+            'allow_sponsor_data_sharing',
             'rules_consider_previous_purchases',
             'ticket_categories'
         );

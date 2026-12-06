@@ -64,7 +64,12 @@
                             <select id="event-select" class="form-control" autocomplete="off" required>
                                 <option value="">Selecciona un evento</option>
                                 @foreach($events as $event)
-                                    <option value="{{ $event->id }}" data-allow-transfer="{{ $event->allow_bank_transfer ? '1' : '0' }}">{{ $event->name }}</option>
+                                    <option
+                                        value="{{ $event->id }}"
+                                        data-allow-transfer="{{ $event->allow_bank_transfer ? '1' : '0' }}"
+                                        data-allow-sponsor-sharing="{{ $event->allow_sponsor_data_sharing ? '1' : '0' }}"
+                                        data-has-terms="{{ trim(strip_tags((string) $event->terms_and_conditions)) !== '' ? '1' : '0' }}"
+                                    >{{ $event->name }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -108,6 +113,64 @@
                             <small class="form-text text-muted">Adjunta un Excel con el listado de participantes según el formato (se validan los campos obligatorios marcados con *).</small>
                             <small class="form-text text-muted mt-1">Puedes descargar la plantilla acá: <a href="{{ asset('website/FORMULARIO%20INSCRIPCION%20GRUPAL.xlsx') }}" download>Plantilla Excel</a></small>
                         </div>
+
+                        <div class="col-md-12 form-group">
+                            <div class="group-consent-box {{ $errors->has('accept_terms_privacy') ? 'has-error' : '' }}">
+                                <label class="group-consent-item" for="group_check_terminos_privacidad">
+                                    <input
+                                        type="checkbox"
+                                        id="group_check_terminos_privacidad"
+                                        name="accept_terms_privacy"
+                                        value="1"
+                                        class="group-consent-checkbox"
+                                        {{ old('accept_terms_privacy') ? 'checked' : '' }}
+                                        required
+                                    >
+                                    <span class="group-consent-text">
+                                        He leído y acepto los
+                                        <a href="#" id="group-terms-link" class="group-consent-link d-none" data-toggle="modal" data-target="#groupEventTermsModal">Términos y Condiciones</a><span id="group-terms-plain">Términos y Condiciones</span>
+                                        y la
+                                        <a href="{{ route('public.privacy') }}" target="_blank" rel="noopener noreferrer" class="group-consent-link">Política de Privacidad</a>
+                                        de Masso Eventos (necesario para gestionar tu inscripción, acreditar tu acceso y emitir tus certificados).
+                                        <span class="text-danger font-weight-bold small">(Obligatorio)</span>
+                                        @if($errors->has('accept_terms_privacy'))
+                                            <small class="text-danger d-block mt-1">{{ $errors->first('accept_terms_privacy') }}</small>
+                                        @endif
+                                    </span>
+                                </label>
+
+                                <label class="group-consent-item" for="group_check_marketing_masso">
+                                    <input
+                                        type="checkbox"
+                                        id="group_check_marketing_masso"
+                                        name="accept_marketing_masso"
+                                        value="1"
+                                        class="group-consent-checkbox"
+                                        {{ old('accept_marketing_masso') ? 'checked' : '' }}
+                                    >
+                                    <span class="group-consent-text">
+                                        Deseo recibir información, programas y fechas de futuros congresos, cursos y seminarios organizados por Masso Eventos.
+                                        <span class="text-muted small">(Opcional)</span>
+                                    </span>
+                                </label>
+
+                                <label class="group-consent-item d-none" id="group-sponsor-consent-wrapper" for="group_check_marketing_auspiciadores">
+                                    <input
+                                        type="checkbox"
+                                        id="group_check_marketing_auspiciadores"
+                                        name="accept_sponsor_sharing"
+                                        value="1"
+                                        class="group-consent-checkbox"
+                                        {{ old('accept_sponsor_sharing') ? 'checked' : '' }}
+                                    >
+                                    <span class="group-consent-text">
+                                        Autorizo compartir mis datos de contacto (nombre, correo e institución) con los laboratorios y auspiciadores oficiales de este congreso para recibir información científica o comercial.
+                                        <span class="text-muted small">(Opcional)</span>
+                                    </span>
+                                </label>
+                            </div>
+                        </div>
+
                         <div class="col-md-12 text-center mt-3">
                             <div class="row text-center">
                                 <div class="col btn-not-free">
@@ -138,8 +201,64 @@
     </section>    
 
     @include('guest.common.payment_confirmation_modal')
-    
+
+    <div class="modal fade" id="groupEventTermsModal" tabindex="-1" role="dialog" aria-labelledby="groupEventTermsTitle" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="groupEventTermsTitle">Políticas de devolución, certificación y pago</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
+                </div>
+                <div class="modal-body" id="group-event-terms-body"></div>
+            </div>
+        </div>
+    </div>
+
     <style>
+        .group-consent-box {
+            padding: 16px 18px;
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 6px;
+        }
+        .group-consent-box.has-error {
+            border-color: #dc3545;
+            background: #fff8f8;
+        }
+        .group-consent-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            margin-bottom: 12px;
+            cursor: pointer;
+            font-weight: normal;
+        }
+        .group-consent-item:last-child {
+            margin-bottom: 0;
+        }
+        .group-consent-checkbox {
+            margin-top: 3px;
+            width: 17px;
+            height: 17px;
+            min-width: 17px;
+            accent-color: #e7015e;
+            cursor: pointer;
+        }
+        .group-consent-text {
+            font-size: 13.5px;
+            line-height: 1.45;
+            color: #343a40;
+        }
+        .group-consent-link {
+            color: #e7015e;
+            font-weight: 600;
+            text-decoration: underline;
+        }
+        .group-consent-link:hover {
+            color: #c50150;
+        }
         
         /* Toggle de modo de pago */
         .btn-group-toggle .btn {
@@ -171,6 +290,33 @@
         const paymentButtons = document.querySelectorAll('.payment-trigger');
         const paymentMethodInput = document.getElementById('payment-method-input');
         const amountInput = document.querySelector('input[name="amount"]');
+        const eventTermsMap = @json($events->mapWithKeys(fn ($ev) => [$ev->id => html_entity_decode((string) $ev->terms_and_conditions)]));
+        const sponsorConsentWrapper = document.getElementById('group-sponsor-consent-wrapper');
+        const sponsorConsentInput = document.getElementById('group_check_marketing_auspiciadores');
+        const groupTermsLink = document.getElementById('group-terms-link');
+        const groupTermsPlain = document.getElementById('group-terms-plain');
+        const groupTermsBody = document.getElementById('group-event-terms-body');
+
+        function syncEventConsentOptions(option) {
+            const eventId = option ? option.value : '';
+            const allowSponsor = option && option.getAttribute('data-allow-sponsor-sharing') === '1';
+            const hasTerms = option && option.getAttribute('data-has-terms') === '1';
+
+            if (sponsorConsentWrapper) {
+                sponsorConsentWrapper.classList.toggle('d-none', !allowSponsor);
+                if (!allowSponsor && sponsorConsentInput) {
+                    sponsorConsentInput.checked = false;
+                }
+            }
+
+            if (groupTermsLink && groupTermsPlain) {
+                groupTermsLink.classList.toggle('d-none', !hasTerms);
+                groupTermsPlain.classList.toggle('d-none', hasTerms);
+                if (groupTermsBody) {
+                    groupTermsBody.innerHTML = hasTerms && eventTermsMap[eventId] ? eventTermsMap[eventId] : '';
+                }
+            }
+        }
 
         function toggleTransferButton(option) {
             if (!transferBtn) return;
@@ -185,6 +331,7 @@
             const selectedOption = this.options[this.selectedIndex];
 
             toggleTransferButton(selectedOption);
+            syncEventConsentOptions(selectedOption);
 
             ticketSelect.innerHTML = '<option value="">Cargando tickets...</option>';
             ticketSelect.disabled = true;
@@ -215,6 +362,7 @@
 
         // Estado inicial (por si hay valor precargado)
         toggleTransferButton(eventSelect.options[eventSelect.selectedIndex]);
+        syncEventConsentOptions(eventSelect.options[eventSelect.selectedIndex]);
 
         // Manejo de orden de compra
         const poOptionNumber = document.getElementById('po-option-number');

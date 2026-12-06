@@ -421,6 +421,49 @@
                                     </div>
                                 </div>
 
+                                @if ($payment->consents && $payment->consents->count() > 0)
+                                    <div class="col-md-12 mt-2" style="padding-bottom: 30px;">
+                                        <hr>
+                                        <h5 class="card-title mt-3" style="padding: 10px 0px;">Consentimientos Legales Registrados</h5>
+                                        <div class="row">
+                                            <div class="col-12">
+                                                <div class="table-responsive">
+                                                    <table class="table table-striped table-hover">
+                                                        <thead class="thead-dark">
+                                                            <tr>
+                                                                <th>Tipo</th>
+                                                                <th>Estado</th>
+                                                                <th>Versión</th>
+                                                                <th>Fecha y Hora</th>
+                                                                <th>IP</th>
+                                                                <th>Navegador</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            @foreach ($payment->consents as $consent)
+                                                                <tr>
+                                                                    <td>{{ $consent->typeLabel() }}</td>
+                                                                    <td>
+                                                                        @if ($consent->accepted)
+                                                                            <label class="label label-success">Aceptado</label>
+                                                                        @else
+                                                                            <label class="label label-default">No aceptado</label>
+                                                                        @endif
+                                                                    </td>
+                                                                    <td>{{ $consent->policy_version }}</td>
+                                                                    <td>{{ $consent->accepted_at ? $consent->accepted_at->format('d-m-Y H:i:s') : '-' }}</td>
+                                                                    <td>{{ $consent->ip_address ?: '-' }}</td>
+                                                                    <td style="max-width: 320px; word-break: break-word;"><small>{{ $consent->user_agent ?: '-' }}</small></td>
+                                                                </tr>
+                                                            @endforeach
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                @endif
+
                                 {{-- Participantes, excel --}}
                                 <div class="col-md-12 mt-3">                                                                
                                     @if (!empty($participantsDownloadUrl))

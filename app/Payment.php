@@ -231,6 +231,11 @@ class Payment extends Model
         return $this->belongsTo('Masso\Customer', 'customer_id', 'id')->withTrashed();
     }
 
+    public function consents()
+    {
+        return $this->hasMany('Masso\CustomerConsent', 'payment_id', 'id')->orderBy('id');
+    }
+
     public function event()
     {
         return $this->belongsTo(Event::class);

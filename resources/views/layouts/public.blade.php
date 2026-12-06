@@ -96,6 +96,7 @@
                            <li><a href="/somos">Quiénes Somos</a></li>
                            <li><a href="/eventos-anteriores">Eventos Anteriores</a></li>
                            <li><a href="/contacto">Contacto</a></li>
+                           <li><a href="{{ route('public.privacy') }}">Política de Privacidad</a></li>
                            <!-- <li><a href="/certificados">Certificados</a></li> -->
                         </ul>
                      </div>

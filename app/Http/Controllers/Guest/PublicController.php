@@ -25,7 +25,9 @@ use Masso\Coupon;
 use Masso\Log;
 use Masso\Mail\OrderTransferPayment;
 use Masso\Customer;
+use Masso\CustomerConsent;
 use Masso\CustomerLoginCode;
+use Masso\Services\Consent\ConsentRecorder;
 use Masso\Services\Otp\LoginCodeService;
 use Masso\Services\Checkout\CartValidator;
 use Masso\Services\Checkout\PreviousPurchases;
@@ -366,6 +368,15 @@ class PublicController extends Controller
     }
 
 
+    public function privacyPolicy()
+    {
+        $title = 'Política de Privacidad';
+        $legal = config('legal');
+
+        return view('guest.privacy', compact('title', 'legal'));
+    }
+
+
     public function index()
     {
 
@@ -491,6 +502,8 @@ class PublicController extends Controller
         $esp = $lang == 'esp';
         $slug = $event->slug;
         $langQuery = $esp ? '' : '?english=1';
+        $termsHtml = html_entity_decode((string) ($esp ? $event->terms_and_conditions : $event->terms_and_conditions_eng));
+        $hasTerms = trim(strip_tags($termsHtml)) !== '';
 
         return [
             'lang' => $lang,
@@ -500,7 +513,12 @@ class PublicController extends Controller
                 'name' => $event->displayName($lang),
                 'showLocationFields' => (bool) $event->show_location_fields,
                 'allowBankTransfer' => (bool) $event->allow_bank_transfer,
-                'termsHtml' => html_entity_decode($esp ? $event->terms_and_conditions : $event->terms_and_conditions_eng),
+                'allowSponsorSharing' => (bool) $event->allow_sponsor_data_sharing,
+                'hasTerms' => $hasTerms,
+                'termsHtml' => $termsHtml,
+            ],
+            'legal' => [
+                'policyVersion' => config('legal.privacy_policy.version', '1.0'),
             ],
             'paymentContactEmail' => Payment::PAYMENT_CONTACT_EMAIL,
             // arreglo (no objeto) para conservar el orden is_other, name
@@ -531,6 +549,7 @@ class PublicController extends Controller
                 'regions' => url('/get-regions'),
                 'cities' => url('/get-cities'),
                 'csrf' => route('public.csrfToken'),
+                'privacy' => route('public.privacy'),
                 'profile' => route('customer.profile'),
             ],
             'tickets' => $this->buildCheckoutTickets($event, $lang, $request),
@@ -977,7 +996,15 @@ class PublicController extends Controller
         }
 
         $dataPayment = array_merge(
-            Arr::except($data, ['coupon_code', 'ticket_document', 'ticket_quantity', 'entries']),
+            Arr::except($data, [
+                'coupon_code',
+                'ticket_document',
+                'ticket_quantity',
+                'entries',
+                'accept_terms_privacy',
+                'accept_marketing_masso',
+                'accept_sponsor_sharing',
+            ]),
             (array) $tickets,
             ['event_id' => $event->id]
         );
@@ -1015,11 +1042,26 @@ class PublicController extends Controller
             $payment['invoice_data'] = $data['invoice_data'];
         }
 
-        $payment['customer_id'] = $this->linkCustomerToPurchase($data)->id;
+        $customer = $this->linkCustomerToPurchase($data);
+        $payment['customer_id'] = $customer->id;
 
         if (!$payment = Payment::create($payment)) {
             return $this->processError($request, $slug, 'Ocurrió un error el procesar el pago, intentalo nuevamente');
         }
+
+        app(ConsentRecorder::class)->recordForPayment(
+            $customer,
+            $payment,
+            $event,
+            $request,
+            [
+                'accept_terms_privacy' => $request->boolean('accept_terms_privacy'),
+                'accept_marketing_masso' => $request->boolean('accept_marketing_masso'),
+                'accept_sponsor_sharing' => $request->boolean('accept_sponsor_sharing'),
+            ],
+            $request->input('checkout_lang', 'esp'),
+            CustomerConsent::SOURCE_CHECKOUT
+        );
 
         $this->storeEventInputValues($event, $payment, $dataPayment);
 
@@ -1209,6 +1251,12 @@ class PublicController extends Controller
             'purchase_order_number' => 'bail|sometimes|nullable|required_if:po_input_mode,number|max:255',
             'purchase_order_file' => 'bail|sometimes|nullable|required_if:po_input_mode,file|file|mimes:pdf,jpg,jpeg,png|max:5120',
             'participants_excel' => 'nullable|file|mimes:xls,xlsx,csv|max:10240',
+            'accept_terms_privacy' => 'required|accepted',
+            'accept_marketing_masso' => 'nullable|boolean',
+            'accept_sponsor_sharing' => 'nullable|boolean',
+        ], [
+            'accept_terms_privacy.required' => 'Debes aceptar los Términos y Condiciones y la Política de Privacidad para continuar.',
+            'accept_terms_privacy.accepted' => 'Debes aceptar los Términos y Condiciones y la Política de Privacidad para continuar.',
         ]);
 
         if ($validator->fails()) {
@@ -1322,7 +1370,8 @@ class PublicController extends Controller
            $data['user_observation'] = null;
         }
 
-        $data['customer_id'] = $this->linkCustomerToPurchase($data)->id;
+        $customer = $this->linkCustomerToPurchase($data);
+        $data['customer_id'] = $customer->id;
 
         // Ítem 3.3c: igual que en process(), estos datos "default" del
         // comprador ya no se escriben en payments -- linkCustomerToPurchase()
@@ -1330,12 +1379,27 @@ class PublicController extends Controller
         $paymentData = Arr::except($data, [
             'name', 'lastname', 'email', 'rut', 'passport', 'gender',
             'nationality_country_id', 'city_id', 'country_id', 'custom_city',
+            'accept_terms_privacy', 'accept_marketing_masso', 'accept_sponsor_sharing',
         ]);
 
         if ($data['amount'] < 10 || !$payment = Payment::create($paymentData)) {
             \Session::flash('error_alert', 'Ocurrió un error el procesar el pago, intentalo nuevamente');
             return redirect()->route('public.payment')->withInput();
         }
+
+        app(ConsentRecorder::class)->recordForPayment(
+            $customer,
+            $payment,
+            $event,
+            $request,
+            [
+                'accept_terms_privacy' => $request->boolean('accept_terms_privacy'),
+                'accept_marketing_masso' => $request->boolean('accept_marketing_masso'),
+                'accept_sponsor_sharing' => $request->boolean('accept_sponsor_sharing'),
+            ],
+            'esp',
+            CustomerConsent::SOURCE_GROUP_PAYMENT
+        );
 
         $this->persistLastPaymentForDevice($request, $payment->id, false);
 

@@ -53,6 +53,25 @@ class Customer extends Model implements AuthenticatableContract, CanResetPasswor
         return $this->hasMany('Masso\Payment', 'customer_id', 'id');
     }
 
+    public function consents()
+    {
+        return $this->hasMany('Masso\CustomerConsent', 'customer_id', 'id');
+    }
+
+    public function latestConsent(string $type): ?CustomerConsent
+    {
+        return $this->consents()
+            ->where('consent_type', $type)
+            ->orderByDesc('accepted_at')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    public function acceptsMarketingMasso(): bool
+    {
+        return (bool) optional($this->latestConsent(CustomerConsent::TYPE_MARKETING_MASSO))->accepted;
+    }
+
     public function loginCodes()
     {
         return $this->hasMany('Masso\CustomerLoginCode', 'customer_id', 'id');

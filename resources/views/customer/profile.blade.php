@@ -245,6 +245,43 @@
             </div>
         </div>
     </div>
+
+    <div class="col-12">
+        <div class="card">
+            <div class="card-body">
+                <h4 class="card-title">Comunicaciones y privacidad</h4>
+                <h6 class="card-subtitle mb-3">
+                    Puedes autorizar o revocar en cualquier momento el envío de difusión comercial. Consulta nuestra
+                    <a href="{{ route('public.privacy') }}" target="_blank" rel="noopener noreferrer" class="customer-link">Política de Privacidad</a>.
+                </h6>
+
+                <div class="form-check mb-2 pl-4">
+                    <input
+                        type="checkbox"
+                        class="form-check-input"
+                        id="profile-marketing-checkbox"
+                        {{ $marketingConsent && $marketingConsent->accepted ? 'checked' : '' }}
+                        style="accent-color: #e7015e; cursor: pointer;"
+                    >
+                    <label class="form-check-label" for="profile-marketing-checkbox" style="cursor: pointer;">
+                        Deseo recibir información, programas y fechas de futuros congresos, cursos y seminarios organizados por Masso Eventos.
+                    </label>
+                </div>
+
+                <small id="profile-marketing-meta" class="text-muted d-block mb-3">
+                    @if($marketingConsent)
+                        Estado actual: <strong>{{ $marketingConsent->accepted ? 'Autorizado' : 'No autorizado / Revocado' }}</strong>
+                        (última actualización: {{ $marketingConsent->accepted_at ? $marketingConsent->accepted_at->format('d-m-Y H:i') : '-' }})
+                    @else
+                        Estado actual: <strong>Sin autorización registrada</strong>
+                    @endif
+                </small>
+
+                <button type="button" class="btn btn-brand" id="profile-consents-btn">Guardar preferencia</button>
+                <small id="profile-consents-feedback" class="d-block mt-2"></small>
+            </div>
+        </div>
+    </div>
 </div>
 
 @endsection
@@ -674,6 +711,37 @@ document.addEventListener('DOMContentLoaded', function () {
                 phoneVerifyFeedback.className = 'd-block mt-2 text-danger';
             })
             .finally(() => { phoneVerifyBtn.disabled = false; });
+        });
+    }
+
+    // Comunicaciones y privacidad
+    const marketingCheckbox = document.getElementById('profile-marketing-checkbox');
+    const consentsBtn = document.getElementById('profile-consents-btn');
+    const consentsFeedback = document.getElementById('profile-consents-feedback');
+    const marketingMeta = document.getElementById('profile-marketing-meta');
+
+    if (consentsBtn && marketingCheckbox) {
+        consentsBtn.addEventListener('click', function () {
+            consentsBtn.disabled = true;
+            fetch('{{ route('customer.consents.update') }}', {
+                method: 'POST',
+                headers: csrfHeaders(),
+                body: JSON.stringify({ accept_marketing_masso: marketingCheckbox.checked ? 1 : 0 })
+            })
+            .then(res => res.json().then(body => ({ status: res.status, body })))
+            .then(({ body }) => {
+                consentsFeedback.textContent = body.message || '';
+                consentsFeedback.className = 'd-block mt-2 ' + (body.success ? 'text-success' : 'text-danger');
+                if (body.success && marketingMeta) {
+                    const label = body.accepted ? 'Autorizado' : 'No autorizado / Revocado';
+                    marketingMeta.innerHTML = 'Estado actual: <strong>' + label + '</strong> (última actualización: ' + (body.updated_at || '-') + ')';
+                }
+            })
+            .catch(() => {
+                consentsFeedback.textContent = 'Ocurrió un error, intenta nuevamente.';
+                consentsFeedback.className = 'd-block mt-2 text-danger';
+            })
+            .finally(() => { consentsBtn.disabled = false; });
         });
     }
 });

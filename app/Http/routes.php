@@ -131,6 +131,7 @@ Route::group([
 			Route::post('/password', 				['uses' => 'AccountController@updatePassword', 	'as' => 'customer.password.update']);
 			Route::post('/telefono/solicitar-codigo', ['uses' => 'AccountController@requestPhoneCode', 'as' => 'customer.phone.requestCode']);
 			Route::post('/telefono/verificar', 	['uses' => 'AccountController@verifyPhoneCode', 	'as' => 'customer.phone.verify']);
+			Route::post('/preferencias-privacidad', ['uses' => 'AccountController@updateConsents', 'as' => 'customer.consents.update']);
 			Route::post('/compras/{payment}/reintentar', ['uses' => 'AccountController@retryPayment', 'as' => 'customer.payment.retry']);
 		});
 	});
@@ -158,6 +159,7 @@ Route::group([
 
 		// Antes del catch-all /{id}
 		Route::get('/csrf-token',		 ['uses' => 'PublicController@csrfToken', 	'as' => 'public.csrfToken']);
+		Route::get('/politica-de-privacidad', ['uses' => 'PublicController@privacyPolicy', 'as' => 'public.privacy']);
 
 		Route::get('/{id}', 			 ['uses' => 'PublicController@event', 		'as' => 'public.event']);
 		Route::get('/{id}/register', 	 ['uses' => 'PublicController@register', 	'as' => 'public.register']);

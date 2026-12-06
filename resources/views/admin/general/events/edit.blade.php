@@ -258,6 +258,16 @@
                                     <small class="text-muted">Las reglas de compra "por compra" suman lo que la persona ya compró en este evento (mismo correo o cuenta).</small>
                                 </div>
 
+                                <div class="col-md-12">
+                                    <label class="m-t-20">¿Habilitar cesión de datos a auspiciadores?</label>
+                                    @php $allowSponsorSharing = (int) old('allow_sponsor_data_sharing', $event->allow_sponsor_data_sharing); @endphp
+                                    <select name="allow_sponsor_data_sharing" class="form-control">
+                                        <option value="0" {{ !$allowSponsorSharing ? 'selected' : '' }}>No</option>
+                                        <option value="1" {{ $allowSponsorSharing ? 'selected' : '' }}>Si</option>
+                                    </select>
+                                    <small class="text-muted">Muestra una casilla opcional en el checkout para autorizar compartir datos con laboratorios y auspiciadores del evento.</small>
+                                </div>
+
 
                                 <div class="col-md-12">
                                     <label class="m-t-20">Imagen General</label><br>

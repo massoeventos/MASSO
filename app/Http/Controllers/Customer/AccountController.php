@@ -9,10 +9,12 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Validator;
 use Masso\Country;
 use Masso\Customer;
+use Masso\CustomerConsent;
 use Masso\CustomerLoginCode;
 use Masso\Http\Controllers\Controller;
 use Masso\Mail\OrderTransferPayment;
 use Masso\Payment;
+use Masso\Services\Consent\ConsentRecorder;
 use Masso\Services\Otp\LoginCodeService;
 use Masso\Transaction;
 use Masso\WebPay\WebPayTransaction;
@@ -278,8 +280,39 @@ class AccountController extends Controller
         // así que el país hay que deducirlo de la ciudad para preseleccionarlo;
         // si no, la cascada región/ciudad nunca arranca y se ve vacía.
         $residenceCountryId = $customer->city_id ? $chile->id : $customer->country_id;
+        $marketingConsent = $customer->latestConsent(CustomerConsent::TYPE_MARKETING_MASSO);
 
-        return view('customer.profile', compact('customer', 'lang', 'countries', 'chile', 'residenceCountryId'));
+        return view('customer.profile', compact('customer', 'lang', 'countries', 'chile', 'residenceCountryId', 'marketingConsent'));
+    }
+
+    public function updateConsents(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'accept_marketing_masso' => 'required|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'message' => 'Preferencia inválida.'], 422);
+        }
+
+        $customer = Auth::guard('customer')->user();
+        $accepted = $request->boolean('accept_marketing_masso');
+
+        $consent = app(ConsentRecorder::class)->recordMarketingPreference(
+            $customer,
+            $accepted,
+            $request,
+            CustomerConsent::SOURCE_PROFILE
+        );
+
+        return response()->json([
+            'success' => true,
+            'accepted' => $consent->accepted,
+            'updated_at' => $consent->accepted_at ? $consent->accepted_at->format('d-m-Y H:i') : null,
+            'message' => $accepted
+                ? 'Preferencia guardada: recibirás información de futuros congresos y actividades.'
+                : 'Preferencia guardada: ya no recibirás comunicaciones promocionales de Masso Eventos.',
+        ]);
     }
 
     /**

@@ -81,6 +81,11 @@ export const form = reactive({
             note: '',
         },
     },
+    consents: {
+        termsPrivacy: false,
+        marketingMasso: false,
+        sponsorSharing: false,
+    },
     // campos autocompletados con datos guardados del cliente: no editables
     // (se corrigen desde Mi Perfil). { name: true, gender: true, ... }
     locked: {},
@@ -133,6 +138,10 @@ export function initForm(payload) {
     Object.keys(form.billing.invoice).forEach((key) => {
         form.billing.invoice[key] = String(oldInvoice[key] ?? '');
     });
+
+    form.consents.termsPrivacy = !!(submitted && old.accept_terms_privacy);
+    form.consents.marketingMasso = !!(submitted && old.accept_marketing_masso);
+    form.consents.sponsorSharing = !!(submitted && old.accept_sponsor_sharing);
 
     form.sessionIdentified = !!payload.sessionIdentified;
     form.autofill = autofill;

@@ -342,6 +342,8 @@ class PaymentController extends AdminController
         if( empty($payment) )
             abort(404);
 
+        $payment->load('consents');
+
         if( isset($_GET['send-mail']) ):
 
             \Mail::to($payment->client->email)->send(new OrderPayment($payment));

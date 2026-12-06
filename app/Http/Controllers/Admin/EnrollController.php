@@ -86,6 +86,12 @@ class EnrollController extends AdminController
                     'Tipo de Pago' => '',
                     'Tarjeta' => '',
                     'Cod. Autorización' => '',
+                    'Acepta Privacidad y Términos' => '',
+                    'Versión Política' => '',
+                    'Acepta Marketing Masso' => '',
+                    'Acepta Auspiciadores' => '',
+                    'Fecha Consentimiento' => '',
+                    'IP Consentimiento' => '',
                     'gender' => ''
                 ];
 
@@ -127,8 +133,30 @@ class EnrollController extends AdminController
                             'FACT. Ciudad' => $asistant_payment->getInvoiceDataField('city'),
                             'FACT. Teléfono' => $asistant_payment->getInvoiceDataField('phone'),
                             'FACT. Observación' => $asistant_payment->getInvoiceDataField('note'),
+                            'Acepta Privacidad y Términos' => '',
+                            'Versión Política' => '',
+                            'Acepta Marketing Masso' => '',
+                            'Acepta Auspiciadores' => '',
+                            'Fecha Consentimiento' => '',
+                            'IP Consentimiento' => '',
                             'gender' => $asistant_payment->gender,
                         ];
+
+                        $consentsByType = $asistant_payment->consents->keyBy('consent_type');
+                        if ($consentsByType->isNotEmpty()) {
+                            $privacyConsent = $consentsByType->get(\Masso\CustomerConsent::TYPE_PRIVACY_AND_TERMS);
+                            $marketingConsent = $consentsByType->get(\Masso\CustomerConsent::TYPE_MARKETING_MASSO);
+                            $sponsorConsent = $consentsByType->get(\Masso\CustomerConsent::TYPE_SPONSOR_SHARING);
+
+                            $data_payment_['Acepta Privacidad y Términos'] = $privacyConsent ? ($privacyConsent->accepted ? 'SI' : 'NO') : '';
+                            $data_payment_['Versión Política'] = $privacyConsent ? (string) $privacyConsent->policy_version : '';
+                            $data_payment_['Acepta Marketing Masso'] = $marketingConsent ? ($marketingConsent->accepted ? 'SI' : 'NO') : '';
+                            $data_payment_['Acepta Auspiciadores'] = $sponsorConsent ? ($sponsorConsent->accepted ? 'SI' : 'NO') : 'NO APLICA';
+                            $data_payment_['Fecha Consentimiento'] = $privacyConsent && $privacyConsent->accepted_at
+                                ? $privacyConsent->accepted_at->format('d-m-Y H:i:s')
+                                : '';
+                            $data_payment_['IP Consentimiento'] = $privacyConsent ? (string) $privacyConsent->ip_address : '';
+                        }
 
                         $payment_transaction = $a->payment()->first()->transactions()->first();
 

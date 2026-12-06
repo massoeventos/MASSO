@@ -51,7 +51,7 @@ docker exec masso_app php artisan migrate --force
 
 **6. Backfills de datos — solo si ese despliegue en particular agrega alguno nuevo.** No es un paso fijo de todos los despliegues; cada feature que lo necesite trae su propio comando `masso:backfill-...` (ver `app/Console/Commands/`). Si corres varios, el orden importa — ver el comentario en `RestoreStagingFromDump.php` para el orden correcto entre ellos.
 
-**7. Variables de entorno nuevas** — si el despliegue agrega alguna, editarlas a mano en el `.env` real del servidor (nunca viajan por git, hay que agregarlas ahí cada vez).
+**7. Variables de entorno nuevas** — si el despliegue agrega alguna, editarlas a mano en el `.env` real del servidor (nunca viajan por git, hay que agregarlas ahí cada vez). En particular, para el registro de IP real de consentimientos detrás del AWS ALB, agregar `TRUSTED_PROXIES=*` (y opcionalmente `LEGAL_COMPANY_RUT`, `LEGAL_COMPANY_ADDRESS`, `LEGAL_PRIVACY_EMAIL`).
 
 **8. Limpiar caché:**
 ```bash
