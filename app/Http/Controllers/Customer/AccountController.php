@@ -11,6 +11,8 @@ use Masso\Country;
 use Masso\Customer;
 use Masso\CustomerConsent;
 use Masso\CustomerLoginCode;
+use Masso\EventEnroll;
+use Masso\PaymentDetail;
 use Masso\Http\Controllers\Controller;
 use Masso\Mail\OrderTransferPayment;
 use Masso\Payment;
@@ -183,7 +185,19 @@ class AccountController extends Controller
             ->orderByDesc('created_at')
             ->get();
 
-        return view('customer.account', compact('customer', 'payments'));
+        $groupEnrollments = EventEnroll::whereHas('paymentDetail', function ($q) use ($customer) {
+            $q->where('customer_id', $customer->id)
+                ->where('status', PaymentDetail::STATUS_CONFIRMED);
+        })
+            ->whereHas('payment', function ($q) use ($customer) {
+                $q->where('customer_id', '!=', $customer->id);
+            })
+            ->with(['event', 'ticket', 'paymentDetail.parent.ticket', 'participantCategory'])
+            ->orderByDesc('created_at')
+            ->get()
+            ->groupBy('payment_id');
+
+        return view('customer.account', compact('customer', 'payments', 'groupEnrollments'));
     }
 
     /**
@@ -205,21 +219,23 @@ class AccountController extends Controller
             abort(404);
         }
 
-        // Una compra pendiente no reserva stock (solo se descuenta al
-        // confirmarse) -- entre que se creó y que el cliente vuelve a
-        // reintentar puede haberse agotado el ticket o cerrado su fecha
-        // de venta. Sin este chequeo, pagar igual dejaría el stock en
-        // negativo al confirmarse (ver EventTicket::isAvailable()).
-        // Con cantidades, cada ticket necesita tantos disponibles como
-        // unidades tiene la compra.
-        $noLongerAvailable = $payment->details->groupBy('ticket_id')->first(function ($details) {
-            $ticket = $details->first()->ticket;
-            return !$ticket || !$ticket->isAvailable() || $ticket->availableCount() < $details->count();
-        });
+        if (!$payment->isGroup()) {
+            // Una compra pendiente no reserva stock (solo se descuenta al
+            // confirmarse) -- entre que se creó y que el cliente vuelve a
+            // reintentar puede haberse agotado el ticket o cerrado su fecha
+            // de venta. Sin este chequeo, pagar igual dejaría el stock en
+            // negativo al confirmarse (ver EventTicket::isAvailable()).
+            // Con cantidades, cada ticket necesita tantos disponibles como
+            // unidades tiene la compra.
+            $noLongerAvailable = $payment->details->groupBy('ticket_id')->first(function ($details) {
+                $ticket = $details->first()->ticket;
+                return !$ticket || !$ticket->isAvailable() || $ticket->availableCount() < $details->count();
+            });
 
-        if ($noLongerAvailable) {
-            \Session::flash('error_alert', 'Uno de los tickets de esta compra ya no está disponible (agotado o fuera de la fecha de venta). Contáctanos si necesitas ayuda.');
-            return redirect(route('customer.account', [], false));
+            if ($noLongerAvailable) {
+                \Session::flash('error_alert', 'Uno de los tickets de esta compra ya no está disponible (agotado o fuera de la fecha de venta). Contáctanos si necesitas ayuda.');
+                return redirect(route('customer.account', [], false));
+            }
         }
 
         if (in_array($payment->managment, ['transfer', 'transfer2'])) {

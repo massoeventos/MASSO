@@ -116,7 +116,9 @@
                 <h4 class="card-title">Hola, {{ $customer->name ?: $customer->email }}</h4>
                 <h6 class="card-subtitle mb-3">Este es el historial de tus inscripciones y compras hechas con esta cuenta.</h6>
 
-                @if($payments->isEmpty())
+                @php $groupEnrollments = $groupEnrollments ?? collect(); @endphp
+
+                @if($payments->isEmpty() && $groupEnrollments->isEmpty())
                     <p class="text-muted mb-0">Todavía no tienes inscripciones ni compras asociadas a esta cuenta.</p>
                 @else
                     @foreach($payments as $payment)
@@ -138,6 +140,14 @@
                                         <div class="text-muted" style="font-size: 13px;">
                                             {{ $payment->created_at ? $payment->created_at->format('d-m-Y H:i') : '' }}
                                         </div>
+                                        @if($payment->isGroup())
+                                            <div class="text-muted mt-1" style="font-size: 12px;">
+                                                Compra grupal · {{ $payment->confirmedParticipantsCount() }} inscrito(s)
+                                                @if($payment->pendingApprovalCount() > 0)
+                                                    · {{ $payment->pendingApprovalCount() }} pendiente(s) de aprobación
+                                                @endif
+                                            </div>
+                                        @endif
                                         @if($payment->details->isNotEmpty())
                                             <ul class="purchase-tickets">
                                                 @foreach($payment->ticketLines() as $line)
@@ -152,6 +162,9 @@
                                             <span class="badge badge-info">{{ $payment->participantCategoryName() }}</span>
                                             <div class="text-muted">Sin costo</div>
                                         @else
+                                            @if($payment->isGroup())
+                                                <span class="badge badge-dark">Grupal</span>
+                                            @endif
                                             <span class="badge badge-{{ $statusClass }}">{{ $statusLabel }}</span>
                                             <div>${{ number_format($payment->amount, 0, ',', '.') }}</div>
                                         @endif
@@ -170,6 +183,42 @@
                                                     </button>
                                                 @endif
                                             </form>
+                                        @endif
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
+
+                    @foreach($groupEnrollments as $paymentId => $enrolls)
+                        @php
+                            $firstEnroll = $enrolls->first();
+                            $event = $firstEnroll ? $firstEnroll->event : null;
+                            $categoryName = $firstEnroll ? $firstEnroll->participantCategoryName() : \Masso\ParticipantCategory::DEFAULT_NAME;
+                        @endphp
+                        <div class="purchase-row">
+                            <div class="purchase-row-photo">
+                                <img src="{{ $event->photo ?? '' }}" onerror="this.src='/images/shap/news_memphis2.png'" alt="">
+                            </div>
+                            <div class="purchase-row-body">
+                                <div class="d-flex justify-content-between align-items-start">
+                                    <div>
+                                        <strong>{{ $event ? $event->name : 'Evento' }}</strong>
+                                        <div class="text-muted" style="font-size: 13px;">
+                                            {{ $firstEnroll && $firstEnroll->created_at ? $firstEnroll->created_at->format('d-m-Y H:i') : '' }}
+                                        </div>
+                                        <ul class="purchase-tickets">
+                                            @foreach($enrolls->groupBy('ticket_id') as $ticketRows)
+                                                @php $ticket = $ticketRows->first()->ticket; @endphp
+                                                <li>@if($ticketRows->count() > 1){{ $ticketRows->count() }} × @endif{{ $ticket ? $ticket->name : 'Ticket' }}</li>
+                                            @endforeach
+                                        </ul>
+                                    </div>
+                                    <div class="text-right">
+                                        <span class="badge badge-success">Inscrito</span>
+                                        <span class="badge badge-dark">Inscripción grupal</span>
+                                        @if($categoryName !== \Masso\ParticipantCategory::DEFAULT_NAME)
+                                            <div><span class="badge badge-info">{{ $categoryName }}</span></div>
                                         @endif
                                     </div>
                                 </div>

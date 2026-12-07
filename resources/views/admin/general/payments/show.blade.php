@@ -122,6 +122,19 @@
                                                 {{ $payment->getCanal() }}
                                             </span>
                                         </div>
+                                        @if ($payment->isGroup())
+                                            <div class="col-md-6">
+                                                <label class="m-t-10">Tipo de Venta</label>
+                                                <span class="form-control"><span class="badge badge-dark">VENTA GRUPAL</span></span>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="m-t-10">Suma Ref. Tickets Cargados</label>
+                                                <span class="form-control">
+                                                    ${{ number_format($payment->referenceTicketsTotal(), 0, ',', '.') }}
+                                                    <small class="text-muted">({{ $payment->confirmedParticipantsCount() }} inscrito(s) · {{ $payment->pendingApprovalCount() }} por aprobar)</small>
+                                                </span>
+                                            </div>
+                                        @endif
                                         @if ($payment->isManual())
                                             <div class="col-md-12">
                                                 <label class="m-t-10">Categoría de Participante</label>
@@ -298,6 +311,18 @@
                                             <p>El pago aún está pendinte. ¿Desea confirmar este pago? Para proceder haga clic en el botón que aparece a continuación.</p>
                                             <form class="row" action="{{ route('payments.ticket', $payment->id) }}" method="POST">
                                                 @csrf
+                                                @if($payment->isGroup() && $payment->pendingApprovalCount() > 0)
+                                                    <div class="col-12 mb-2">
+                                                        <label class="d-flex align-items-center mb-1" style="cursor: pointer; text-transform: none; font-size: 13px;">
+                                                            <input type="checkbox" name="approve_participants" value="1" checked style="position: static; opacity: 1; margin-right: 6px;">
+                                                            Aprobar e inscribir también a los {{ $payment->pendingApprovalCount() }} asistente(s) cargados
+                                                        </label>
+                                                        <label class="d-flex align-items-center mb-0" style="cursor: pointer; text-transform: none; font-size: 13px;">
+                                                            <input type="checkbox" name="send_participant_emails" value="1" style="position: static; opacity: 1; margin-right: 6px;">
+                                                            Enviar correo de confirmación individual a los asistentes
+                                                        </label>
+                                                    </div>
+                                                @endif
                                                 <div class="col-12 text-right">
                                                     <input type="hidden" name="pending_pay" value="1">
                                                     <button class="btn btn-dark btn-sm" onclick="javascript:return confirm('¿Esta seguro de confirmar este pago?')">Confirmar Pago</button>
@@ -478,18 +503,362 @@
                                     </div>
                                 @endif
 
-                                {{-- Participantes, excel --}}
-                                <div class="col-md-12 mt-3">                                                                
+                                {{-- Gestión grupal multi-ticket --}}
+                                @if ($payment->isGroup() && $payment->event)
+                                    @php
+                                        $groupPrincipals = $payment->activeDetails()->whereNull('parent_id');
+                                        $pendingCount = $payment->pendingApprovalCount();
+                                        $unnotifiedCount = $payment->activeDetails()
+                                            ->where('status', \Masso\PaymentDetail::STATUS_CONFIRMED)
+                                            ->whereNull('notified_at')
+                                            ->pluck('customer_id')
+                                            ->filter()
+                                            ->unique()
+                                            ->count();
+                                    @endphp
+                                    <div class="col-md-12 mt-3" id="group-management-section">
+                                        <hr>
+                                        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+                                            <div>
+                                                <h5 class="card-title mb-0">Asistentes y Tickets (Venta Grupal)</h5>
+                                                <small class="text-muted">
+                                                    Evento: <strong>{{ $payment->event->name }}</strong> ·
+                                                    Total pactado: <strong>${{ number_format($payment->amount, 0, ',', '.') }}</strong> vs.
+                                                    Ref. tickets: <strong>${{ number_format($payment->referenceTicketsTotal(), 0, ',', '.') }}</strong>
+                                                </small>
+                                            </div>
+                                            <div class="mt-2 mt-md-0">
+                                                <a href="{{ route('payments.group.template', $payment->event->id) }}" class="btn btn-sm btn-outline-primary">
+                                                    <i class="fa fa-download mr-1"></i> Plantilla Excel
+                                                </a>
+                                                <button type="button" class="btn btn-sm btn-outline-dark" data-toggle="collapse" data-target="#collapseImportExcel">
+                                                    <i class="fa fa-file-excel-o mr-1"></i> Cargar Excel
+                                                </button>
+                                                <button type="button" class="btn btn-sm btn-dark" data-toggle="collapse" data-target="#collapseAddParticipant">
+                                                    <i class="fa fa-user-plus mr-1"></i> Agregar Asistente / Ticket
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        @if ($payment->status === 'pagado' && $pendingCount > 0)
+                                            <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center">
+                                                <div>
+                                                    <strong>Hay {{ $pendingCount }} asistente(s) pendiente(s) de aprobación.</strong>
+                                                    Al aprobarlos, se descontará su cupo (si corresponde) y quedarán inscritos en el evento.
+                                                </div>
+                                                <form method="POST" action="{{ route('payments.group.approve', $payment->id) }}" class="d-flex flex-wrap align-items-center mt-2 mt-md-0 mb-0">
+                                                    @csrf
+                                                    <label class="mr-3 mb-0 d-inline-flex align-items-center" style="cursor: pointer; font-weight: normal;">
+                                                        <input type="checkbox" name="send_participant_emails" value="1" style="position: static; opacity: 1; margin-right: 6px;">
+                                                        Enviar correo de confirmación a los asistentes
+                                                    </label>
+                                                    <button type="submit" class="btn btn-sm btn-dark" onclick="return confirm('¿Aprobar e inscribir a los {{ $pendingCount }} asistente(s) pendientes?')">
+                                                        Aprobar e Inscribir ({{ $pendingCount }})
+                                                    </button>
+                                                </form>
+                                            </div>
+                                        @endif
+
+                                        @if ($payment->status === 'pagado' && $unnotifiedCount > 0)
+                                            <div class="mb-3 text-right">
+                                                <form method="POST" action="{{ route('payments.group.notify', $payment->id) }}" class="d-inline">
+                                                    @csrf
+                                                    <button type="submit" class="btn btn-sm btn-outline-info" onclick="return confirm('¿Enviar correo de confirmación a los {{ $unnotifiedCount }} asistente(s) aún no notificados?')">
+                                                        <i class="fa fa-envelope mr-1"></i> Notificar a {{ $unnotifiedCount }} inscrito(s) sin correo enviado
+                                                    </button>
+                                                </form>
+                                            </div>
+                                        @endif
+
+                                        {{-- Collapse Cargar Excel --}}
+                                        <div class="collapse mb-3" id="collapseImportExcel">
+                                            <div class="p-3 rounded" style="background: #f8f9fa; border: 1px solid #dee2e6;">
+                                                <h6 class="mb-2">Cargar nómina desde Excel</h6>
+                                                <form method="POST" action="{{ route('payments.group.import', $payment->id) }}" enctype="multipart/form-data" class="row">
+                                                    @csrf
+                                                    <div class="col-md-5 form-group">
+                                                        <label>Archivo Excel (.xlsx / .xls / .csv)</label>
+                                                        <input type="file" name="participants_excel" class="form-control-file" accept=".xlsx,.xls,.csv" required>
+                                                    </div>
+                                                    <div class="col-md-4 form-group">
+                                                        <label>Modo de carga</label>
+                                                        <select name="import_mode" class="form-control">
+                                                            <option value="append">Sumar a existentes</option>
+                                                            <option value="replace">Reemplazar pendientes de aprobar</option>
+                                                        </select>
+                                                    </div>
+                                                    <div class="col-md-3 form-group d-flex align-items-end">
+                                                        <button type="submit" class="btn btn-primary btn-block">Importar Excel</button>
+                                                    </div>
+                                                    <div class="col-12">
+                                                        <input type="hidden" name="consumes_capacity" value="0">
+                                                        <label class="mr-3" style="cursor: pointer; font-weight: normal;">
+                                                            <input type="checkbox" name="consumes_capacity" value="1" checked style="position: static; opacity: 1; margin-right: 5px;">
+                                                            Descontar cupo del ticket
+                                                        </label>
+                                                        @if($payment->status === 'pagado')
+                                                            <input type="hidden" name="approve_now" value="0">
+                                                            <label class="mr-3" style="cursor: pointer; font-weight: normal;">
+                                                                <input type="checkbox" name="approve_now" value="1" style="position: static; opacity: 1; margin-right: 5px;">
+                                                                Aprobar e inscribir inmediatamente
+                                                            </label>
+                                                            <input type="hidden" name="send_participant_emails" value="0">
+                                                            <label style="cursor: pointer; font-weight: normal;">
+                                                                <input type="checkbox" name="send_participant_emails" value="1" style="position: static; opacity: 1; margin-right: 5px;">
+                                                                Enviar correo a asistentes (si se aprueban)
+                                                            </label>
+                                                        @endif
+                                                    </div>
+                                                </form>
+                                            </div>
+                                        </div>
+
+                                        {{-- Collapse Agregar Asistente Directo --}}
+                                        <div class="collapse mb-3" id="collapseAddParticipant">
+                                            <div class="p-3 rounded" style="background: #f8f9fa; border: 1px solid #dee2e6;">
+                                                <h6 class="mb-3">Agregar Asistente y Tickets Directamente</h6>
+                                                <form method="POST" action="{{ route('payments.group.participants.store', $payment->id) }}" enctype="multipart/form-data" class="row">
+                                                    @csrf
+                                                    <div class="col-md-4 form-group">
+                                                        <label>Correo <span class="text-danger">*</span></label>
+                                                        <input type="email" name="email" class="form-control" required>
+                                                    </div>
+                                                    <div class="col-md-4 form-group">
+                                                        <label>Nombres <span class="text-danger">*</span></label>
+                                                        <input type="text" name="name" class="form-control" required>
+                                                    </div>
+                                                    <div class="col-md-4 form-group">
+                                                        <label>Apellidos <span class="text-danger">*</span></label>
+                                                        <input type="text" name="lastname" class="form-control" required>
+                                                    </div>
+                                                    <div class="col-md-3 form-group">
+                                                        <label>Documento</label>
+                                                        <select name="document_type" id="gp-doc-type" class="form-control">
+                                                            <option value="rut">RUT chileno</option>
+                                                            <option value="passport">DNI / Pasaporte</option>
+                                                            <option value="none">Sin documento</option>
+                                                        </select>
+                                                    </div>
+                                                    <div class="col-md-3 form-group" id="gp-rut-wrap">
+                                                        <label>RUT <span class="text-danger">*</span></label>
+                                                        <input type="text" name="rut" id="gp-rut-input" class="form-control" placeholder="12345678-9">
+                                                    </div>
+                                                    <div class="col-md-3 form-group d-none" id="gp-passport-wrap">
+                                                        <label>DNI / Pasaporte <span class="text-danger">*</span></label>
+                                                        <input type="text" name="passport" id="gp-passport-input" class="form-control">
+                                                    </div>
+                                                    <div class="col-md-3 form-group">
+                                                        <label>Género</label>
+                                                        <select name="gender" class="form-control">
+                                                            <option value="">Sin especificar</option>
+                                                            <option value="female">Femenino</option>
+                                                            <option value="male">Masculino</option>
+                                                            <option value="non_binary">No binario</option>
+                                                            <option value="other">Otro</option>
+                                                        </select>
+                                                    </div>
+                                                    <div class="col-md-3 form-group">
+                                                        <label>Categoría</label>
+                                                        <select name="participant_category_id" class="form-control">
+                                                            @foreach($participantCategories as $cat)
+                                                                <option value="{{ $cat->id }}" {{ $cat->slug === 'asistente' ? 'selected' : '' }}>{{ $cat->name }}</option>
+                                                            @endforeach
+                                                        </select>
+                                                    </div>
+
+                                                    <div class="col-md-6 form-group">
+                                                        <label>Ticket Principal <span class="text-danger">*</span></label>
+                                                        <select name="principal_ticket_id" class="form-control" required>
+                                                            <option value="">Selecciona un ticket</option>
+                                                            @foreach($principalTickets as $ticket)
+                                                                <option value="{{ $ticket->id }}">
+                                                                    {{ $ticket->name }} (${{ number_format((int) $ticket->price, 0, ',', '.') }} · disp: {{ $ticket->availableCount() }})
+                                                                </option>
+                                                            @endforeach
+                                                        </select>
+                                                    </div>
+
+                                                    <div class="col-md-6 form-group">
+                                                        <label>Documento de respaldo (Opcional)</label>
+                                                        <input type="file" name="required_document" class="form-control-file" accept=".pdf,.jpg,.jpeg,.png">
+                                                    </div>
+
+                                                    @if($complementaryTickets->isNotEmpty())
+                                                        <div class="col-12 form-group">
+                                                            <label class="d-block">Tickets Complementarios (Cantidad)</label>
+                                                            <div class="row">
+                                                                @foreach($complementaryTickets as $comp)
+                                                                    <div class="col-md-4 mb-2">
+                                                                        <div class="input-group input-group-sm">
+                                                                            <div class="input-group-prepend">
+                                                                                <span class="input-group-text">{{ $comp->name }} (${{ number_format((int) $comp->price, 0, ',', '.') }})</span>
+                                                                            </div>
+                                                                            <input type="number" name="complementary_qty[{{ $comp->id }}]" value="0" min="0" max="50" class="form-control">
+                                                                        </div>
+                                                                    </div>
+                                                                @endforeach
+                                                            </div>
+                                                        </div>
+                                                    @endif
+
+                                                    @if($textInputs->isNotEmpty())
+                                                        @foreach($textInputs as $input)
+                                                            <div class="col-md-4 form-group">
+                                                                <label>{{ $input->name }}</label>
+                                                                <input type="text" name="event_input_{{ $input->id }}" class="form-control">
+                                                            </div>
+                                                        @endforeach
+                                                    @endif
+
+                                                    <div class="col-12">
+                                                        <input type="hidden" name="consumes_capacity" value="0">
+                                                        <label class="mr-3" style="cursor: pointer; font-weight: normal;">
+                                                            <input type="checkbox" name="consumes_capacity" value="1" checked style="position: static; opacity: 1; margin-right: 5px;">
+                                                            Descontar cupo
+                                                        </label>
+                                                        @if($payment->status === 'pagado')
+                                                            <input type="hidden" name="approve_now" value="0">
+                                                            <label class="mr-3" style="cursor: pointer; font-weight: normal;">
+                                                                <input type="checkbox" name="approve_now" value="1" checked style="position: static; opacity: 1; margin-right: 5px;">
+                                                                Aprobar e inscribir de inmediato
+                                                            </label>
+                                                            <input type="hidden" name="send_email" value="0">
+                                                            <label style="cursor: pointer; font-weight: normal;">
+                                                                <input type="checkbox" name="send_email" value="1" style="position: static; opacity: 1; margin-right: 5px;">
+                                                                Enviar correo al asistente
+                                                            </label>
+                                                        @endif
+                                                    </div>
+
+                                                    <div class="col-12 text-right mt-2">
+                                                        <button type="submit" class="btn btn-dark btn-sm">Agregar Participante</button>
+                                                    </div>
+                                                </form>
+                                            </div>
+                                        </div>
+
+                                        {{-- Tabla de asistentes cargados --}}
+                                        <div class="table-responsive">
+                                            <table class="table table-striped table-hover">
+                                                <thead class="thead-dark">
+                                                    <tr>
+                                                        <th>Asistente</th>
+                                                        <th>Documento</th>
+                                                        <th>Tickets</th>
+                                                        <th>Ref. Precio</th>
+                                                        <th>Estado</th>
+                                                        <th>Respaldo / Correo</th>
+                                                        <th>Acciones</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    @forelse($groupPrincipals as $detail)
+                                                        @php
+                                                            $pCustomer = $detail->customer;
+                                                            $children = $detail->children->whereNull('deleted_at')->filter(fn ($c) => !in_array($c->status, [\Masso\PaymentDetail::STATUS_VOIDED, \Masso\PaymentDetail::STATUS_REPLACED], true));
+                                                            $entryPrice = (int) $detail->price + (int) $children->sum('price');
+                                                            $isConfirmed = $detail->status === \Masso\PaymentDetail::STATUS_CONFIRMED;
+                                                        @endphp
+                                                        <tr>
+                                                            <td>
+                                                                <strong>{{ $pCustomer ? ($pCustomer->name . ' ' . $pCustomer->lastname) : '-' }}</strong><br>
+                                                                <small class="text-muted">{{ $pCustomer ? $pCustomer->email : '' }}</small><br>
+                                                                <span class="badge badge-light">{{ $detail->participantCategory ? $detail->participantCategory->name : \Masso\ParticipantCategory::DEFAULT_NAME }}</span>
+                                                            </td>
+                                                            <td>
+                                                                @if($pCustomer && $pCustomer->rut)
+                                                                    RUT: {{ \Masso\Payment::getRutPrint($pCustomer->rut) }}
+                                                                @elseif($pCustomer && $pCustomer->passport)
+                                                                    DNI/Pas: {{ $pCustomer->passport }}
+                                                                @else
+                                                                    -
+                                                                @endif
+                                                            </td>
+                                                            <td>
+                                                                <strong>{{ $detail->ticket ? $detail->ticket->name : 'Ticket' }}</strong>
+                                                                @if($children->isNotEmpty())
+                                                                    <ul class="mb-0 pl-3 small text-muted">
+                                                                        @foreach($children->groupBy('ticket_id') as $compRows)
+                                                                            <li>{{ $compRows->count() > 1 ? $compRows->count() . ' × ' : '' }}{{ $compRows->first()->ticket ? $compRows->first()->ticket->name : 'Complementario' }}</li>
+                                                                        @endforeach
+                                                                    </ul>
+                                                                @endif
+                                                                <small class="d-block text-muted">{{ $detail->consumes_capacity ? 'Descuenta cupo' : 'No descuenta cupo' }}</small>
+                                                            </td>
+                                                            <td>${{ number_format($entryPrice, 0, ',', '.') }}</td>
+                                                            <td>
+                                                                @if($isConfirmed)
+                                                                    <span class="badge badge-success">Inscrito</span>
+                                                                    @if($detail->enroll)
+                                                                        <br><a href="{{ route('enrolls.show', [$payment->event_id, $detail->enroll->id]) }}" class="small">Ver ficha</a>
+                                                                    @endif
+                                                                @else
+                                                                    <span class="badge badge-warning">Pendiente de aprobar</span>
+                                                                @endif
+                                                            </td>
+                                                            <td>
+                                                                @if($detail->required_document_file)
+                                                                    <a href="{{ url($detail->required_document_file) }}" target="_blank" rel="noopener" class="small d-block mb-1">Ver respaldo</a>
+                                                                @endif
+                                                                <form method="POST" action="{{ route('payments.group.participants.document', [$payment->id, $detail->id]) }}" enctype="multipart/form-data" class="mb-1">
+                                                                    @csrf
+                                                                    <label class="btn btn-xs btn-outline-secondary mb-0" style="cursor: pointer;">
+                                                                        {{ $detail->required_document_file ? 'Cambiar' : 'Subir respaldo' }}
+                                                                        <input type="file" name="required_document" accept=".pdf,.jpg,.jpeg,.png" class="d-none" onchange="this.form.submit()">
+                                                                    </label>
+                                                                </form>
+                                                                @if($isConfirmed)
+                                                                    @if($detail->notified_at)
+                                                                        <small class="text-success d-block">Correo enviado ({{ $detail->notified_at->format('d-m-Y') }})</small>
+                                                                    @else
+                                                                        <small class="text-muted d-block">Correo sin enviar</small>
+                                                                    @endif
+                                                                    @if($pCustomer)
+                                                                        <form method="POST" action="{{ route('payments.group.notify', $payment->id) }}" class="d-inline">
+                                                                            @csrf
+                                                                            <input type="hidden" name="customer_id" value="{{ $pCustomer->id }}">
+                                                                            <button type="submit" class="btn btn-link btn-xs p-0">
+                                                                                {{ $detail->notified_at ? 'Reenviar' : 'Enviar correo' }}
+                                                                            </button>
+                                                                        </form>
+                                                                    @endif
+                                                                @endif
+                                                            </td>
+                                                            <td>
+                                                                <form method="POST" action="{{ route('payments.group.participants.destroy', [$payment->id, $detail->id]) }}" class="d-inline">
+                                                                    @csrf
+                                                                    @method('DELETE')
+                                                                    <button type="submit" class="btn btn-danger btn-xs" onclick="return confirm('¿Eliminar este asistente y sus tickets del pago grupal?')">
+                                                                        <i class="fa fa-trash"></i>
+                                                                    </button>
+                                                                </form>
+                                                            </td>
+                                                        </tr>
+                                                    @empty
+                                                        <tr>
+                                                            <td colspan="7" class="text-center text-muted">
+                                                                Aún no hay asistentes ni tickets cargados en este pago grupal. Puedes cargar un Excel o agregarlos manualmente arriba.
+                                                            </td>
+                                                        </tr>
+                                                    @endforelse
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                @endif
+
+                                {{-- Participantes, excel (respaldo histórico o archivo original) --}}
+                                <div class="col-md-12 mt-3">
                                     @if (!empty($participantsDownloadUrl))
                                         @php
                                             $participantHeaders = array_keys($participantsList[0] ?? []);
                                         @endphp
 
                                         <div class="col-12 mt-3">
-                                            <h5 class="mt-2 card-title">Participantes (Excel)</h5>
+                                            <h5 class="mt-2 card-title">Archivo Excel Adjunto</h5>
                                             <div class="d-flex justify-content-between align-items-center mb-2">
                                                 <small class="text-muted">
-                                                    {{ $participantsCount ? ($participantsCount . ' participantes validados') : 'Archivo adjunto' }}
+                                                    {{ $participantsCount ? ($participantsCount . ' participantes registrados') : 'Archivo adjunto' }}
                                                 </small>
                                                 <a href="{{ $participantsDownloadUrl }}" class="btn btn-sm btn-outline-primary" target="_blank" rel="noopener">Descargar Excel</a>
                                             </div>
@@ -515,8 +884,6 @@
                                                         </tbody>
                                                     </table>
                                                 </div>
-                                            @else
-                                                <p class="text-muted mb-0">No se pudieron leer filas desde el archivo.</p>
                                             @endif
                                         </div>
                                     @endif
@@ -619,6 +986,18 @@
 
                 $('#input-edit').val(value);
             });
+
+            function syncGroupParticipantDoc() {
+                var type = $('#gp-doc-type').val();
+                $('#gp-rut-wrap').toggleClass('d-none', type !== 'rut');
+                $('#gp-passport-wrap').toggleClass('d-none', type !== 'passport');
+                $('#gp-rut-input').prop('required', type === 'rut').prop('disabled', type !== 'rut');
+                $('#gp-passport-input').prop('required', type === 'passport').prop('disabled', type !== 'passport');
+            }
+            if ($('#gp-doc-type').length) {
+                $('#gp-doc-type').on('change', syncGroupParticipantDoc);
+                syncGroupParticipantDoc();
+            }
         })
     </script>
 @endsection

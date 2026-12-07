@@ -89,12 +89,18 @@ class CartController extends Controller
             $payment->status = 'pagado';
             $payment->save();
 
-            PaymentDetail::where('payment_id', $payment->id)
-                ->update(['status' => PaymentDetail::STATUS_CONFIRMED]);
-
-            if ($payment->type === 'inscription') {
-                $payment->updateTicketStock();
+            if ($payment->isGroup()) {
+                // Los pagos grupales requieren aprobación manual en Admin antes
+                // de confirmar cupos o inscribir asistentes (ver GroupPaymentService).
                 $events = $payment->getEvent();
+            } else {
+                PaymentDetail::where('payment_id', $payment->id)
+                    ->update(['status' => PaymentDetail::STATUS_CONFIRMED]);
+
+                if ($payment->type === 'inscription') {
+                    $payment->updateTicketStock();
+                    $events = $payment->getEvent();
+                }
             }
         }
 

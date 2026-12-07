@@ -14,6 +14,7 @@ class PaymentDetail extends Model
     protected $primaryKey = 'id';
 
     public const STATUS_RESERVED = 'reservado';
+    public const STATUS_PENDING_APPROVAL = 'pendiente_aprobacion';
     public const STATUS_CONFIRMED = 'confirmado';
     public const STATUS_VOIDED = 'anulado';
     public const STATUS_REPLACED = 'reemplazado';
@@ -21,17 +22,21 @@ class PaymentDetail extends Model
     protected $fillable = [
         'type',
         'payment_id',
+        'customer_id',
+        'participant_category_id',
         'ticket_id',
         'price',
         'status',
         'consumes_capacity',
         'replaces_id',
         'parent_id',
-        'required_document_file'
+        'required_document_file',
+        'notified_at',
     ];
 
     protected $casts = [
         'consumes_capacity' => 'boolean',
+        'notified_at' => 'datetime',
     ];
 
     public function ticket()
@@ -42,6 +47,21 @@ class PaymentDetail extends Model
     public function payment()
     {
         return $this->belongsTo('Masso\Payment', 'payment_id', 'id')->withTrashed();
+    }
+
+    public function customer()
+    {
+        return $this->belongsTo(Customer::class, 'customer_id', 'id')->withTrashed();
+    }
+
+    public function participantCategory()
+    {
+        return $this->belongsTo(ParticipantCategory::class, 'participant_category_id', 'id')->withTrashed();
+    }
+
+    public function enroll()
+    {
+        return $this->hasOne(EventEnroll::class, 'payment_detail_id', 'id');
     }
 
     // Entrada (unidad principal) de la que cuelga este complementario.

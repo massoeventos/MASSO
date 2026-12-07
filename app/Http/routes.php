@@ -24,6 +24,15 @@ Route::group([
 
 			// Pagos
 			Route::get('/pagos/',    			['uses' => 'PaymentController@index', 'as' => 'payments.index']);
+			Route::get('/pagos/grupal/create',	['uses' => 'PaymentController@createGroup', 'as' => 'payments.group.create']);
+			Route::post('/pagos/grupal/create',	['uses' => 'PaymentController@storeGroup', 'as' => 'payments.group.store']);
+			Route::get('/pagos/grupal/plantilla/{event}', ['uses' => 'PaymentController@downloadGroupTemplate', 'as' => 'payments.group.template']);
+			Route::post('/pagos/{id}/grupal/import-excel', ['uses' => 'PaymentController@importGroupExcel', 'as' => 'payments.group.import']);
+			Route::post('/pagos/{id}/grupal/participantes', ['uses' => 'PaymentController@storeGroupParticipant', 'as' => 'payments.group.participants.store']);
+			Route::delete('/pagos/{id}/grupal/participantes/{detail}', ['uses' => 'PaymentController@destroyGroupParticipant', 'as' => 'payments.group.participants.destroy']);
+			Route::post('/pagos/{id}/grupal/participantes/{detail}/documento', ['uses' => 'PaymentController@uploadGroupParticipantDocument', 'as' => 'payments.group.participants.document']);
+			Route::post('/pagos/{id}/grupal/aprobar', ['uses' => 'PaymentController@approveGroupParticipants', 'as' => 'payments.group.approve']);
+			Route::post('/pagos/{id}/grupal/notificar', ['uses' => 'PaymentController@notifyGroupParticipants', 'as' => 'payments.group.notify']);
 			Route::get('/pagos/{id}/create',   	['uses' => 'PaymentController@create', 'as' => 'payments.create']);
 			Route::post('/pagos/{id}/create',   	['uses' => 'PaymentController@store', 'as' => 'payments.store']);
 			Route::get('/pagos/{id}', 			['uses' => 'PaymentController@show', 'as' => 'payments.show']);
@@ -158,6 +167,10 @@ Route::group([
 
 		Route::get('/pagos', 			 ['uses' => 'PublicController@payment', 		'as' => 'public.payment']);
 		Route::post('/pagos', 			 ['uses' => 'PublicController@processPay', 	'as' => 'public.payment2']);
+		Route::get('/pagos/plantilla/{event}', ['uses' => 'PublicController@downloadGroupTemplate', 'as' => 'public.payment.template']);
+		Route::post('/pagos/identify-customer', ['uses' => 'PublicController@identifyCustomer', 'as' => 'public.payment.identifyCustomer']);
+		Route::post('/pagos/verify-customer-code', ['uses' => 'PublicController@verifyCustomerCode', 'as' => 'public.payment.verifyCustomerCode']);
+		Route::post('/pagos/resend-customer-code', ['uses' => 'PublicController@resendCustomerCode', 'as' => 'public.payment.resendCustomerCode']);
 		Route::get('/event-tickets/{id}', ['uses' => 'PublicController@getTicketsByEvent', 	'as' => 'public.ticketsByEvent']);
 
 

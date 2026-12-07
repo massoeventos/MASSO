@@ -32,6 +32,10 @@ use Masso\Services\Otp\LoginCodeService;
 use Masso\Services\Checkout\CartValidator;
 use Masso\Services\Checkout\PreviousPurchases;
 use Masso\Services\Checkout\TicketRuleEvaluator;
+use Masso\Services\GroupPayment\GroupPaymentService;
+use Masso\Excel\EventGroupExcelImport;
+use Masso\Exports\EventGroupTemplateExport;
+use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Facades\Auth;
 
 class PublicController extends Controller
@@ -229,7 +233,7 @@ class PublicController extends Controller
      * que proteger) se deja pasar directo. Si ya tiene datos, se envía un
      * código por correo y el front pide confirmarlo antes de autocompletar.
      */
-    public function identifyCustomer(Request $request, $slug)
+    public function identifyCustomer(Request $request, $slug = null)
     {
         $validator = Validator::make($request->all(), [
             'email' => 'required|email',
@@ -262,7 +266,7 @@ class PublicController extends Controller
      * correcto se revelan sus datos guardados (nombre/apellido/rut) para
      * autocompletar el formulario.
      */
-    public function verifyCustomerCode(Request $request, $slug)
+    public function verifyCustomerCode(Request $request, $slug = null)
     {
         $validator = Validator::make($request->all(), [
             'email' => 'required|email',
@@ -330,7 +334,7 @@ class PublicController extends Controller
      * Reenvía el código OTP, ya sea por correo o (solo si el cliente tiene
      * teléfono guardado) por SMS vía Twilio.
      */
-    public function resendCustomerCode(Request $request, $slug)
+    public function resendCustomerCode(Request $request, $slug = null)
     {
         $validator = Validator::make($request->all(), [
             'email' => 'required|email',
@@ -1207,12 +1211,12 @@ class PublicController extends Controller
 
 
     /**
-     * Mostrar formulario de pagos
+     * Mostrar formulario de pagos grupales
      */
     public function payment(Request $request)
     {
         $title = 'Pagos';
-        $events = Event::where('status', 1)->get(); // Solo eventos activos
+        $events = Event::where('status', 1)->orderBy('date_init')->get(); // Solo eventos activos
         $lang = isset($_GET['english']) ? 'eng' : 'esp';
 
         $countries = Country::orderBy('is_other')
@@ -1224,12 +1228,46 @@ class PublicController extends Controller
 
         $chile = Country::where('name', Country::$CHILE_NAME)->firstOrFail();
 
-        // Autocompletado por dispositivo removido (ver register(), mismo
-        // motivo) -- este formulario de pagos grupales no tiene paso de
-        // identificación por OTP, así que simplemente no autocompleta nada.
         $autofill = [];
+        $sessionIdentified = false;
 
-        return view('guest.payment', compact('title', 'events', 'lang', 'autofill', 'countries', 'chile'));
+        $sessionCustomer = Auth::guard('customer')->user();
+        if ($sessionCustomer) {
+            $sessionIdentified = true;
+
+            $regionId = null;
+            if (!empty($sessionCustomer->city_id)) {
+                $city = \Masso\City::find($sessionCustomer->city_id);
+                $regionId = $city ? $city->region_id : null;
+            }
+
+            $autofill = [
+                'name' => $sessionCustomer->name,
+                'lastname' => $sessionCustomer->lastname,
+                'email' => $sessionCustomer->email,
+                'rut' => $sessionCustomer->rut,
+                'passport' => $sessionCustomer->passport,
+                'gender' => $sessionCustomer->gender,
+                'nationality_country_id' => $sessionCustomer->nationality_country_id,
+                'city_id' => $sessionCustomer->city_id,
+                'region_id' => $regionId,
+                'country_id' => $sessionCustomer->country_id,
+                'custom_city' => $sessionCustomer->custom_city,
+            ];
+        }
+
+        return view('guest.payment', compact('title', 'events', 'lang', 'autofill', 'sessionIdentified', 'countries', 'chile'));
+    }
+
+    /**
+     * Descarga la plantilla Excel dinámica del evento para pagos grupales.
+     */
+    public function downloadGroupTemplate($eventId)
+    {
+        $event = Event::where('id', $eventId)->where('status', 1)->firstOrFail();
+        $filename = 'plantilla-grupal-' . ($event->slug ?: $event->id) . '.xlsx';
+
+        return Excel::download(new EventGroupTemplateExport($event, false), $filename);
     }
 
     public function getTicketsByEvent($eventId)
@@ -1247,56 +1285,98 @@ class PublicController extends Controller
     /**
      * Post del formulario de pagos grupales
      */
-    public function processPay(Request $request)
+    public function processPay(Request $request, GroupPaymentService $groupService)
     {
         $chile = Country::where('name', Country::$CHILE_NAME)->firstOrFail();
         $isChile = (string) $request->input('nationality_country_id') === (string) $chile->id;
 
         if ($request->filled('rut')) {
-            $request->merge(['rut' => strtoupper(preg_replace('/[^0-9Kk]/', '', $request->input('rut')))]);
+            $request->merge(['rut' => GroupPaymentService::cleanRut($request->input('rut'))]);
         }
         if ($request->filled('passport')) {
             $request->merge(['passport' => trim((string) $request->input('passport'))]);
         }
+        if ($request->has('invoice_data.rut')) {
+            $invoiceData = $request->input('invoice_data');
+            $invoiceData['rut'] = GroupPaymentService::cleanRut($invoiceData['rut'] ?? '');
+            $request->merge(['invoice_data' => $invoiceData]);
+        }
 
         $validator = Validator::make($request->all(), [
-            'name'    => 'required|string|max:100',
-            'lastname'  => 'required|string|max:100',
-            'email'     => 'required|email|max:255',
+            'event_id' => 'required|exists:events,id',
+            'name' => 'required|string|max:100',
+            'lastname' => 'required|string|max:100',
+            'email' => 'required|email|max:255',
+            'gender' => 'required|in:female,male,non_binary,other',
             'nationality_country_id' => 'required|exists:countries,id',
             'rut' => $isChile ? 'required|valid_rut' : 'nullable|string|max:20',
             'passport' => !$isChile ? 'required|string|max:50' : 'nullable|string|max:50',
-            'ticket_id' => 'required|exists:events_tickets,id',
-            'payment'   => 'required|in:webpay,transfer',
-            'amount'    => 'required',
-            'po_input_mode' => 'required|in:number,file',
+            'payment' => 'required|in:webpay,transfer',
+            'amount' => 'required',
+            'billing_method' => 'required|in:receipt,invoice',
+            'invoice_data' => 'bail|sometimes|nullable|required_if:billing_method,invoice|array',
+            'invoice_data.business_name' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:100',
+            'invoice_data.rut' => 'bail|sometimes|nullable|required_if:billing_method,invoice|valid_rut',
+            'invoice_data.business_activity' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:100',
+            'invoice_data.address' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:200',
+            'invoice_data.city' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:100',
+            'invoice_data.phone' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:20',
+            'invoice_data.note' => 'nullable|string|max:400',
+            'po_input_mode' => 'required|in:none,number,file',
             'purchase_order_number' => 'bail|sometimes|nullable|required_if:po_input_mode,number|max:255',
             'purchase_order_file' => 'bail|sometimes|nullable|required_if:po_input_mode,file|file|mimes:pdf,jpg,jpeg,png|max:5120',
             'participants_excel' => 'nullable|file|mimes:xls,xlsx,csv|max:10240',
+            'user_observation' => 'nullable|string|max:1000',
             'accept_terms_privacy' => 'required|accepted',
             'accept_marketing_masso' => 'nullable|boolean',
             'accept_sponsor_sharing' => 'nullable|boolean',
         ], [
+            'event_id.required' => 'Debes seleccionar un evento.',
             'rut.required' => 'El campo RUT es obligatorio.',
+            'invoice_data.*.required_if' => 'El campo :attribute es obligatorio para emitir factura.',
             'accept_terms_privacy.required' => 'Debes aceptar los Términos y Condiciones y la Política de Privacidad para continuar.',
             'accept_terms_privacy.accepted' => 'Debes aceptar los Términos y Condiciones y la Política de Privacidad para continuar.',
         ], [
+            'event_id' => 'evento',
+            'gender' => 'género',
             'nationality_country_id' => 'nacionalidad',
             'rut' => 'RUT',
             'passport' => 'DNI / pasaporte',
+            'billing_method' => 'método de facturación',
+            'invoice_data.business_name' => 'razón social',
+            'invoice_data.rut' => 'RUT de la empresa',
+            'invoice_data.business_activity' => 'giro',
+            'invoice_data.address' => 'dirección',
+            'invoice_data.city' => 'ciudad de facturación',
+            'invoice_data.phone' => 'teléfono',
+            'invoice_data.note' => 'observación',
         ]);
 
         if ($validator->fails()) {
             return redirect()->back()->withErrors($validator)->withInput();
         }
 
-        $data = $request->all();
-        $data['rut'] = $isChile ? $request->input('rut') : null;
-        $data['passport'] = !$isChile ? $request->input('passport') : null;
-        $ticket_id = $data['ticket_id'];
-        $payment_type = $data['payment'];
+        $event = Event::where('id', $request->input('event_id'))->where('status', 1)->first();
+        if (!$event) {
+            \Session::flash('error_alert', 'El evento seleccionado no está disponible.');
+            return redirect()->route('public.payment')->withInput();
+        }
 
-        // Optional participants excel
+        $paymentType = $request->input('payment');
+        if ($paymentType === 'transfer' && !$event->allow_bank_transfer) {
+            \Session::flash('error_alert', 'El pago por transferencia no está disponible para este evento.');
+            return redirect()->route('public.payment')->withInput();
+        }
+
+        $amount = intval(str_replace(['.', ',', '$', '-', 'e'], ['', '', '', '', ''], (string) $request->input('amount')));
+        if ($amount < 10) {
+            \Session::flash('error_alert', 'El monto a pagar debe ser mayor o igual a $10.');
+            return redirect()->route('public.payment')->withInput();
+        }
+
+        // Excel opcional de participantes (dinámico por evento)
+        $parsedRows = [];
+        $participantsExcelFile = null;
         if ($request->hasFile('participants_excel')) {
             $dir = public_path('files/group_participants');
             if (!file_exists($dir)) {
@@ -1307,117 +1387,81 @@ class PublicController extends Controller
             $originalName = $file->getClientOriginalName();
             $safeName = date('YmdHis') . '-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', strtolower($originalName));
             $file->move($dir, $safeName);
-
             $fullPath = $dir . DIRECTORY_SEPARATOR . $safeName;
-            $data['participants_excel_file'] = '/files/group_participants/' . $safeName;
+            $participantsExcelFile = '/files/group_participants/' . $safeName;
 
-            try {
-                $import = new \Masso\Excel\ParticipantsExcelImport();
-                $result = $import->validateAndCount($fullPath);
-                if (!isset($result['ok']) || $result['ok'] !== true) {
-                    $bag = isset($result['bag']) ? $result['bag'] : null;
-                    if ($bag) {
-                        return redirect()->back()->withErrors($bag)->withInput();
-                    }
-                    return redirect()->back()->withInput();
-                }
-
-                $data['participants_count'] = (int) $result['participants_count'];
-            } catch (\Exception $e) {
-                // Fallback defensivo
-                $bag = new \Illuminate\Support\MessageBag();
-                $bag->add('participants_excel', 'No se pudo leer el Excel. Verifica que el archivo sea válido (.xlsx/.xls/.csv) y respete el formato.');
-                return redirect()->back()->withErrors($bag)->withInput();
+            $import = new EventGroupExcelImport($event, false);
+            $result = $import->parseAndValidate($fullPath);
+            if (empty($result['ok'])) {
+                @unlink($fullPath);
+                return redirect()->back()->withErrors($result['bag'])->withInput();
             }
-
-            // Avoid serializing UploadedFile instances
-            if (isset($data['participants_excel'])) {
-                unset($data['participants_excel']);
-            }
+            $parsedRows = $result['rows'];
         }
 
-        // Purchase order / associated document
-        $poInputMode = isset($data['po_input_mode']) ? $data['po_input_mode'] : null;
-        $data['purchase_order_type'] = $poInputMode;
+        // Orden de compra opcional
+        $poInputMode = $request->input('po_input_mode', Payment::PO_TYPE_NONE);
+        $poNumber = null;
+        $poFile = null;
 
-        if ($poInputMode === 'file') {
-            $data['purchase_order_number'] = null;
-
-            if ($request->hasFile('purchase_order_file')) {
-                $dir = public_path('files/purchase_orders');
-                if (!file_exists($dir)) {
-                    @mkdir($dir, 0775, true);
-                }
-
-                $file = $request->file('purchase_order_file');
-                $originalName = $file->getClientOriginalName();
-                $safeName = date('YmdHis') . '-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', strtolower($originalName));
-
-                $file->move($dir, $safeName);
-                $data['purchase_order_file'] = '/files/purchase_orders/' . $safeName;
+        if ($poInputMode === 'file' && $request->hasFile('purchase_order_file')) {
+            $dir = public_path('files/purchase_orders');
+            if (!file_exists($dir)) {
+                @mkdir($dir, 0775, true);
             }
-        } else {
-            $data['purchase_order_file'] = null;
+
+            $file = $request->file('purchase_order_file');
+            $originalName = $file->getClientOriginalName();
+            $safeName = date('YmdHis') . '-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', strtolower($originalName));
+            $file->move($dir, $safeName);
+            $poFile = '/files/purchase_orders/' . $safeName;
+        } elseif ($poInputMode === 'number') {
+            $poNumber = trim((string) $request->input('purchase_order_number'));
         }
 
-        unset($data['po_input_mode']);
+        $buyerData = [
+            'email' => $request->input('email'),
+            'name' => $request->input('name'),
+            'lastname' => $request->input('lastname'),
+            'gender' => $request->input('gender'),
+            'nationality_country_id' => $request->input('nationality_country_id'),
+            'rut' => $isChile ? $request->input('rut') : null,
+            'passport' => !$isChile ? $request->input('passport') : null,
+        ];
+
+        $paymentAttrs = [
+            'amount' => $amount,
+            'status' => 'pending',
+            'managment' => $paymentType === 'webpay' ? 'webpay' : 'transfer',
+            'notified' => 0,
+            'billing_method' => $request->input('billing_method'),
+            'invoice_data' => $request->input('invoice_data'),
+            'purchase_order_type' => $poInputMode,
+            'purchase_order_number' => $poNumber,
+            'purchase_order_file' => $poFile,
+            'user_observation' => $request->input('user_observation'),
+            'participants_excel_file' => $participantsExcelFile,
+        ];
 
         try {
-            $event_ticket = EventTicket::where('id', $ticket_id)->firstOrFail();
-            $event = Event::where('id', $event_ticket->event_id)->firstOrFail();
-        } catch (\Exception $e) {
-            \Session::flash('error_alert', 'Ocurrió un error el procesar el pago, intentalo nuevamente');
-            return redirect()->route('public.payment')->withInput();
-        }
-
-        if ($payment_type === 'transfer' && !$event->allow_bank_transfer) {
-            \Session::flash('error_alert', 'El pago por transferencia no está disponible para este evento.');
-            return redirect()->route('public.payment')->withInput();
-        }
-
-        $ticket = new EventTicket();
-        $tickets = $ticket->getTicketToBuy($event->id, [$ticket_id]);
-
-        // validate tickets
-        if (!$tickets->available) {
-            \Session::flash('error_alert', 'Ocurrió un error al procesar la reserva de tickets, intentalo nuevamente');
-            return redirect()->route('public.payment')->withInput();
-        }
-
-        $amount = intval(str_replace(['.',',','$','-','e'], ['','','','',''], $data['amount']));
-
-        $data['description'] = $event->name; // guardar el nombre del evento como descripción
-        $data['event_id'] = $event_ticket->event_id;
-        $data['amount'] = $amount;
-        $data['status'] = 'pending';
-        $data['type'] = 'custom';
-        $data['managment'] = $payment_type == 'webpay' ? $payment_type : 'transfer';
-        $data['has_inscription'] = 0;
-        $data['ticket_id'] = $ticket_id;
-
-        if($data['user_observation'] === ''){
-           $data['user_observation'] = null;
-        }
-
-        $customer = $this->linkCustomerToPurchase($data);
-        $data['customer_id'] = $customer->id;
-
-        // Ítem 3.3c: igual que en process(), estos datos "default" del
-        // comprador ya no se escriben en payments -- linkCustomerToPurchase()
-        // (arriba) ya los completó en el Customer si estaban vacíos.
-        $paymentData = Arr::except($data, [
-            'name', 'lastname', 'email', 'rut', 'passport', 'gender',
-            'nationality_country_id', 'city_id', 'country_id', 'custom_city',
-            'accept_terms_privacy', 'accept_marketing_masso', 'accept_sponsor_sharing',
-        ]);
-
-        if ($data['amount'] < 10 || !$payment = Payment::create($paymentData)) {
-            \Session::flash('error_alert', 'Ocurrió un error el procesar el pago, intentalo nuevamente');
+            $payment = $groupService->createGroupPayment(
+                $event,
+                $buyerData,
+                $paymentAttrs,
+                $parsedRows,
+                true,
+                false,
+                false,
+                true
+            );
+        } catch (\Throwable $e) {
+            \Log::error('Error creando pago grupal: ' . $e->getMessage());
+            \Session::flash('error_alert', 'Ocurrió un error al procesar el pago, inténtalo nuevamente.');
             return redirect()->route('public.payment')->withInput();
         }
 
         app(ConsentRecorder::class)->recordForPayment(
-            $customer,
+            $payment->customer,
             $payment,
             $event,
             $request,
@@ -1432,26 +1476,19 @@ class PublicController extends Controller
 
         $this->persistLastPaymentForDevice($request, $payment->id, false);
 
-        $payment_detail = new PaymentDetail();
-        $payment_detail->type = 1;
-        $payment_detail->payment_id = $payment->id;
-        $payment_detail->ticket_id = $ticket_id;
-        $payment_detail->price = $amount;
-        // Este flujo siempre arranca con el pago en 'pending' (nunca pre-pagado).
-        $payment_detail->status = PaymentDetail::STATUS_RESERVED;
-        $payment_detail->save();
+        if ($paymentType === 'webpay') {
+            session(['webpay_retry_return_to' => route('public.payment', [], false)]);
 
-        if ($payment_type === "webpay") {
             $transaction = new WebPayTransaction;
             $transaction = $transaction->initTransaction(
-                $data['amount'],
+                $payment->amount,
                 $payment->id,
                 route('cart.validate'),
                 route('cart.verify')
             );
 
             if (get_class($transaction) != 'Transbank\Webpay\WebpayPlus\Responses\TransactionCreateResponse') {
-                \Session::flash('error_alert', 'Ocurrió un error el procesar el pago, intentalo nuevamente');
+                \Session::flash('error_alert', 'Ocurrió un error al procesar el pago, inténtalo nuevamente.');
                 return redirect()->route('public.payment')->withInput();
             }
 
@@ -1463,9 +1500,9 @@ class PublicController extends Controller
             ]);
 
             return view('guest.webpay', ['url' => $transaction->url, 'token' => $transaction->token]);
-        } else {
-            return redirect()->route('cart.webpayexito')->with(['payment' => $payment]);
         }
+
+        return redirect()->route('cart.webpayexito')->with(['payment' => $payment, 'events' => $payment->getEvent()]);
     }
 
 

@@ -7,15 +7,22 @@ use Masso\Http\Requests\PaymentUpdateRequest;
 use Masso\Mail\OrderPayment;
 use Masso\Behaviors\Facto;
 use Masso\Client;
+use Masso\Country;
 use Masso\Payment;
 use Masso\Event;
 use Masso\EventEnroll;
+use Masso\EventTicket;
 use Masso\Log as MassoLog;
+use Masso\ParticipantCategory;
 use Masso\PaymentDetail;
 use Masso\Services\LegacySerializedData;
 use Masso\Services\EnrollmentDataResolver;
+use Masso\Services\GroupPayment\GroupPaymentService;
+use Masso\Excel\EventGroupExcelImport;
+use Masso\Exports\EventGroupTemplateExport;
 use Masso\Task;
 use Masso\Customer;
+use Illuminate\Support\Facades\Validator;
 use Maatwebsite\Excel\Concerns\ToArray;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 use Maatwebsite\Excel\Facades\Excel;
@@ -36,6 +43,7 @@ class PaymentController extends AdminController
         // dónde venga; CONCAT además permite calzar "Nombre Apellido"
         // completo aunque estén repartidos en dos columnas.
         $payments = Payment::select('payments.*')
+            ->with('details')
             ->leftJoin('customers', 'customers.id', '=', 'payments.customer_id')
             ->orderBy('payments.created_at', 'DESC');
 
@@ -131,7 +139,28 @@ class PaymentController extends AdminController
 
         if( isset($data['pending_pay']) && $data['pending_pay'] == 1 ):
             $payment = Payment::where('status', 'pending')->where('id', $id)->first();
+            if (empty($payment)) {
+                \Session::flash('error_alert', 'El pago indicado no está pendiente o no existe.');
+                return \Redirect::back()->withInput();
+            }
+
             $payment->status = 'pagado';
+
+            if ($payment->isGroup()) {
+                $payment->save();
+
+                if ($request->boolean('approve_participants')) {
+                    $approved = app(GroupPaymentService::class)->approvePendingParticipants(
+                        $payment,
+                        $request->boolean('send_participant_emails')
+                    );
+                    \Session::flash('success_alert', "El pago ha sido confirmado y se inscribieron {$approved} asistente(s).");
+                } else {
+                    \Session::flash('success_alert', 'El pago grupal ha sido confirmado. Ahora puedes revisar y aprobar a los asistentes en esta ficha.');
+                }
+
+                return \Redirect::route('payments.show', $payment->id);
+            }
 
             try {
                 if ($payment->type == 'custom') {
@@ -373,7 +402,17 @@ class PaymentController extends AdminController
         if( empty($payment) )
             abort(404);
 
-        $payment->load('consents');
+        $payment->load([
+            'consents',
+            'customer',
+            'event.inputs',
+            'details.ticket',
+            'details.customer',
+            'details.participantCategory',
+            'details.children.ticket',
+            'details.children.enroll',
+            'details.enroll',
+        ]);
 
         if( isset($_GET['send-mail']) ):
 
@@ -383,21 +422,21 @@ class PaymentController extends AdminController
         endif;
 
 
-        // Participantes cargados por Excel (pagos grupales)
+        // Participantes cargados por Excel (pagos grupales legados sin detalles normalizados)
         $participantsList = [];
         $participantsDownloadUrl = null;
         $participantsCount = null;
 
         try {
-            // Columnas reales (antes vivían solo en el blob/data_json).
             $participantsDownloadUrl = $payment->participants_excel_file;
             $participantsCount = $payment->participants_count;
 
-            if ($participantsDownloadUrl) {
+            $hasGroupDetails = $payment->isGroup() && $payment->activeDetails()->whereNotNull('customer_id')->isNotEmpty();
+
+            if ($participantsDownloadUrl && !$hasGroupDetails) {
                 $absolutePath = public_path(ltrim($participantsDownloadUrl, '/'));
 
                 if (file_exists($absolutePath)) {
-                    // Lee la primera hoja con encabezados en la fila 1
                     $sheets = Excel::toArray(
                         new class implements ToArray, WithHeadingRow {
                             public function array(array $rows)
@@ -417,13 +456,526 @@ class PaymentController extends AdminController
                 }
             }
         } catch (\Throwable $e) {
-            // Silencioso: no bloquea la vista si el Excel falla al leerse
             $participantsList = [];
         }
 
+        $participantCategories = collect();
+        $principalTickets = collect();
+        $complementaryTickets = collect();
+        $textInputs = collect();
+
+        if ($payment->isGroup() && $payment->event) {
+            $participantCategories = ParticipantCategory::active()->ordered()->get();
+            $eventTickets = $payment->event->tickets()->withCount(EventTicket::soldCountQuery())->get();
+            $principalTickets = $eventTickets->filter(fn ($t) => !$t->isComplementary())->values();
+            $complementaryTickets = $eventTickets->filter(fn ($t) => $t->isComplementary())->values();
+
+            if ($principalTickets->isEmpty() && $complementaryTickets->isNotEmpty()) {
+                $principalTickets = $complementaryTickets;
+                $complementaryTickets = collect();
+            }
+
+            $textInputs = $payment->event->inputs()->where('type', 'text')->orderBy('id')->get();
+        }
 
         $title = 'Pago Folio #'.$payment->id;
-        return view('admin.general.payments.show', compact('payment','title','participantsList','participantsDownloadUrl','participantsCount'));
+        return view('admin.general.payments.show', compact(
+            'payment',
+            'title',
+            'participantsList',
+            'participantsDownloadUrl',
+            'participantsCount',
+            'participantCategories',
+            'principalTickets',
+            'complementaryTickets',
+            'textInputs'
+        ));
+    }
+
+    public function createGroup()
+    {
+        $title = 'Nueva Venta Grupal';
+        $events = Event::orderBy('date_init', 'desc')->orderBy('id', 'desc')->get();
+        $countries = Country::orderBy('is_other')->orderBy('name')->get();
+        $chile = Country::where('name', Country::$CHILE_NAME)->firstOrFail();
+
+        return view('admin.general.payments.create-group', compact('title', 'events', 'countries', 'chile'));
+    }
+
+    public function storeGroup(Request $request, GroupPaymentService $groupService)
+    {
+        $chile = Country::where('name', Country::$CHILE_NAME)->firstOrFail();
+        $isChile = (string) $request->input('nationality_country_id') === (string) $chile->id;
+
+        if ($request->filled('rut')) {
+            $request->merge(['rut' => GroupPaymentService::cleanRut($request->input('rut'))]);
+        }
+        if ($request->filled('passport')) {
+            $request->merge(['passport' => trim((string) $request->input('passport'))]);
+        }
+        if ($request->has('invoice_data.rut')) {
+            $invoiceData = $request->input('invoice_data');
+            $invoiceData['rut'] = GroupPaymentService::cleanRut($invoiceData['rut'] ?? '');
+            $request->merge(['invoice_data' => $invoiceData]);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'event_id' => 'required|exists:events,id',
+            'name' => 'required|string|max:100',
+            'lastname' => 'required|string|max:100',
+            'email' => 'required|email|max:255',
+            'gender' => 'nullable|in:female,male,non_binary,other',
+            'nationality_country_id' => 'required|exists:countries,id',
+            'rut' => $isChile ? 'required|valid_rut' : 'nullable|string|max:20',
+            'passport' => !$isChile ? 'required|string|max:50' : 'nullable|string|max:50',
+            'amount' => 'required',
+            'status' => 'required|in:pending,pagado',
+            'managment' => 'required|in:transfer,webpay',
+            'billing_method' => 'required|in:receipt,invoice',
+            'invoice_data' => 'bail|sometimes|nullable|required_if:billing_method,invoice|array',
+            'invoice_data.business_name' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:100',
+            'invoice_data.rut' => 'bail|sometimes|nullable|required_if:billing_method,invoice|valid_rut',
+            'invoice_data.business_activity' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:100',
+            'invoice_data.address' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:200',
+            'invoice_data.city' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:100',
+            'invoice_data.phone' => 'bail|sometimes|nullable|required_if:billing_method,invoice|string|max:20',
+            'invoice_data.note' => 'nullable|string|max:400',
+            'po_input_mode' => 'required|in:none,number,file',
+            'purchase_order_number' => 'bail|sometimes|nullable|required_if:po_input_mode,number|max:255',
+            'purchase_order_file' => 'bail|sometimes|nullable|required_if:po_input_mode,file|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'participants_excel' => 'nullable|file|mimes:xls,xlsx,csv|max:10240',
+            'user_observation' => 'nullable|string|max:1000',
+            'consumes_capacity' => 'nullable|boolean',
+            'approve_now' => 'nullable|boolean',
+            'send_participant_emails' => 'nullable|boolean',
+            'send_buyer_email' => 'nullable|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return \Redirect::back()->withErrors($validator)->withInput();
+        }
+
+        $event = Event::findOrFail($request->input('event_id'));
+        $amount = intval(str_replace(['.', ',', '$', '-', 'e'], ['', '', '', '', ''], (string) $request->input('amount')));
+
+        if ($amount < 0) {
+            \Session::flash('error_alert', 'El monto ingresado no es válido.');
+            return \Redirect::back()->withInput();
+        }
+
+        $parsedRows = [];
+        $participantsExcelFile = null;
+        if ($request->hasFile('participants_excel')) {
+            $dir = public_path('files/group_participants');
+            if (!file_exists($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+
+            $file = $request->file('participants_excel');
+            $safeName = date('YmdHis') . '-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', strtolower($file->getClientOriginalName()));
+            $file->move($dir, $safeName);
+            $fullPath = $dir . DIRECTORY_SEPARATOR . $safeName;
+            $participantsExcelFile = '/files/group_participants/' . $safeName;
+
+            $result = (new EventGroupExcelImport($event, true))->parseAndValidate($fullPath);
+            if (empty($result['ok'])) {
+                @unlink($fullPath);
+                return \Redirect::back()->withErrors($result['bag'])->withInput();
+            }
+            $parsedRows = $result['rows'];
+        }
+
+        $poMode = $request->input('po_input_mode', Payment::PO_TYPE_NONE);
+        $poNumber = null;
+        $poFile = null;
+        if ($poMode === 'file' && $request->hasFile('purchase_order_file')) {
+            $dir = public_path('files/purchase_orders');
+            if (!file_exists($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+            $file = $request->file('purchase_order_file');
+            $safeName = date('YmdHis') . '-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', strtolower($file->getClientOriginalName()));
+            $file->move($dir, $safeName);
+            $poFile = '/files/purchase_orders/' . $safeName;
+        } elseif ($poMode === 'number') {
+            $poNumber = trim((string) $request->input('purchase_order_number'));
+        }
+
+        $buyerData = [
+            'email' => $request->input('email'),
+            'name' => $request->input('name'),
+            'lastname' => $request->input('lastname'),
+            'gender' => $request->input('gender') ?: null,
+            'nationality_country_id' => $request->input('nationality_country_id'),
+            'rut' => $isChile ? $request->input('rut') : null,
+            'passport' => !$isChile ? $request->input('passport') : null,
+        ];
+
+        $status = $request->input('status');
+        $sendBuyerEmail = $request->boolean('send_buyer_email');
+        $approveNow = $status === 'pagado' && $request->boolean('approve_now');
+        $sendParticipantEmails = $approveNow && $request->boolean('send_participant_emails');
+
+        $paymentAttrs = [
+            'amount' => $amount,
+            'status' => $status,
+            'managment' => $request->input('managment'),
+            'notified' => $sendBuyerEmail ? 0 : 1,
+            'billing_method' => $request->input('billing_method'),
+            'invoice_data' => $request->input('invoice_data'),
+            'purchase_order_type' => $poMode,
+            'purchase_order_number' => $poNumber,
+            'purchase_order_file' => $poFile,
+            'user_observation' => $request->input('user_observation'),
+            'participants_excel_file' => $participantsExcelFile,
+        ];
+
+        try {
+            $payment = $groupService->createGroupPayment(
+                $event,
+                $buyerData,
+                $paymentAttrs,
+                $parsedRows,
+                $request->boolean('consumes_capacity', true),
+                $approveNow,
+                $sendParticipantEmails,
+                false
+            );
+
+            MassoLog::create([
+                'area' => 'General',
+                'module' => 'Pagos',
+                'action' => 'Creó venta grupal folio ' . $payment->id,
+                'user_id' => \Auth::user()->id,
+            ]);
+
+            \Session::flash('success_alert', 'Venta grupal #' . $payment->id . ' creada exitosamente.');
+            return \Redirect::route('payments.show', $payment->id);
+        } catch (\Throwable $e) {
+            Log::error('Error creando venta grupal desde Admin: ' . $e->getMessage());
+            \Session::flash('error_alert', $e instanceof \InvalidArgumentException ? $e->getMessage() : 'Ocurrió un error al crear la venta grupal.');
+            return \Redirect::back()->withInput();
+        }
+    }
+
+    public function downloadGroupTemplate($eventId)
+    {
+        $event = Event::findOrFail($eventId);
+        $filename = 'plantilla-admin-grupal-' . ($event->slug ?: $event->id) . '.xlsx';
+
+        return Excel::download(new EventGroupTemplateExport($event, true), $filename);
+    }
+
+    public function importGroupExcel(Request $request, $id, GroupPaymentService $groupService)
+    {
+        $payment = Payment::with('event')->findOrFail($id);
+        if (!$payment->isGroup() || !$payment->event) {
+            \Session::flash('error_alert', 'Este pago no corresponde a una venta grupal con evento asociado.');
+            return \Redirect::route('payments.show', $payment->id);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'participants_excel' => 'required|file|mimes:xls,xlsx,csv|max:10240',
+            'import_mode' => 'required|in:append,replace',
+            'consumes_capacity' => 'nullable|boolean',
+            'approve_now' => 'nullable|boolean',
+            'send_participant_emails' => 'nullable|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return \Redirect::back()->withErrors($validator)->withInput();
+        }
+
+        $dir = public_path('files/group_participants');
+        if (!file_exists($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+
+        $file = $request->file('participants_excel');
+        $safeName = date('YmdHis') . '-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', strtolower($file->getClientOriginalName()));
+        $file->move($dir, $safeName);
+        $fullPath = $dir . DIRECTORY_SEPARATOR . $safeName;
+        $relativePath = '/files/group_participants/' . $safeName;
+
+        $result = (new EventGroupExcelImport($payment->event, true))->parseAndValidate($fullPath);
+        if (empty($result['ok'])) {
+            @unlink($fullPath);
+            return \Redirect::back()->withErrors($result['bag'])->withInput();
+        }
+
+        try {
+            $approveNow = $payment->status === 'pagado' && $request->boolean('approve_now');
+            $sendEmails = $approveNow && $request->boolean('send_participant_emails');
+
+            $summary = $groupService->attachParticipants(
+                $payment,
+                $result['rows'],
+                $request->input('import_mode', 'append'),
+                $request->boolean('consumes_capacity', true),
+                $approveNow,
+                $sendEmails
+            );
+
+            $payment->participants_excel_file = $relativePath;
+            $payment->save();
+
+            MassoLog::create([
+                'area' => 'General',
+                'module' => 'Pagos',
+                'action' => 'Importó Excel grupal (' . $summary['added'] . ' participantes) en pago folio ' . $payment->id,
+                'user_id' => \Auth::user()->id,
+            ]);
+
+            \Session::flash('success_alert', 'Se cargaron ' . $summary['added'] . ' participante(s) desde el Excel.');
+        } catch (\InvalidArgumentException $e) {
+            \Session::flash('error_alert', $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error('Error importando Excel grupal en pago #' . $payment->id . ': ' . $e->getMessage());
+            \Session::flash('error_alert', 'No se pudo procesar el archivo Excel.');
+        }
+
+        return \Redirect::route('payments.show', $payment->id);
+    }
+
+    public function storeGroupParticipant(Request $request, $id, GroupPaymentService $groupService)
+    {
+        $payment = Payment::with('event.inputs')->findOrFail($id);
+        if (!$payment->isGroup() || !$payment->event) {
+            \Session::flash('error_alert', 'Este pago no permite agregar participantes grupales.');
+            return \Redirect::route('payments.show', $payment->id);
+        }
+
+        if ($request->filled('email')) {
+            $request->merge(['email' => mb_strtolower(trim((string) $request->input('email')))]);
+        }
+        if ($request->filled('rut')) {
+            $request->merge(['rut' => GroupPaymentService::cleanRut($request->input('rut'))]);
+        }
+        if ($request->filled('passport')) {
+            $request->merge(['passport' => trim((string) $request->input('passport'))]);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'email' => 'required|email|max:255',
+            'name' => 'required|string|max:100',
+            'lastname' => 'required|string|max:100',
+            'document_type' => 'required|in:rut,passport,none',
+            'rut' => 'nullable|required_if:document_type,rut|valid_rut',
+            'passport' => 'nullable|required_if:document_type,passport|string|max:50',
+            'gender' => 'nullable|in:female,male,non_binary,other',
+            'participant_category_id' => 'nullable|exists:participant_categories,id',
+            'principal_ticket_id' => 'required|integer|exists:events_tickets,id',
+            'complementary_qty' => 'nullable|array',
+            'complementary_qty.*' => 'nullable|integer|min:0|max:50',
+            'required_document' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'consumes_capacity' => 'nullable|boolean',
+            'approve_now' => 'nullable|boolean',
+            'send_email' => 'nullable|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return \Redirect::back()->withErrors($validator)->withInput();
+        }
+
+        $principalTicket = EventTicket::where('event_id', $payment->event_id)
+            ->where('id', $request->input('principal_ticket_id'))
+            ->first();
+
+        if (!$principalTicket) {
+            \Session::flash('error_alert', 'El ticket seleccionado no pertenece al evento de este pago.');
+            return \Redirect::back()->withInput();
+        }
+
+        $compQtyInput = (array) $request->input('complementary_qty', []);
+        $requestedCompIds = [];
+        foreach ($compQtyInput as $compId => $qty) {
+            if ((int) $qty > 0) {
+                $requestedCompIds[(int) $compId] = (int) $qty;
+            }
+        }
+
+        $compItems = [];
+        $compPrices = [];
+        if (!empty($requestedCompIds)) {
+            $validComps = EventTicket::where('event_id', $payment->event_id)
+                ->whereIn('id', array_keys($requestedCompIds))
+                ->get()
+                ->keyBy('id');
+            foreach ($requestedCompIds as $compId => $qty) {
+                $compTicket = $validComps->get($compId);
+                if ($compTicket) {
+                    $compItems[$compId] = $qty;
+                    $compPrices[$compId] = (int) $compTicket->price;
+                }
+            }
+        }
+
+        $requiredDocPath = null;
+        if ($request->hasFile('required_document')) {
+            $dir = public_path('files/events/ticket_documents');
+            if (!file_exists($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+            $file = $request->file('required_document');
+            $safeName = date('YmdHis') . '-' . $principalTicket->id . '-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', strtolower($file->getClientOriginalName()));
+            $file->move($dir, $safeName);
+            $requiredDocPath = '/files/events/ticket_documents/' . $safeName;
+        }
+
+        $inputValues = [];
+        foreach ($payment->event->inputs()->where('type', 'text')->get() as $input) {
+            $key = 'event_input_' . $input->id;
+            $val = trim((string) $request->input($key, ''));
+            if ($val !== '') {
+                $inputValues[$input->id] = $val;
+            }
+        }
+
+        $docType = $request->input('document_type', 'none');
+        $row = [
+            'email' => $request->input('email'),
+            'name' => $request->input('name'),
+            'lastname' => $request->input('lastname'),
+            'gender' => $request->input('gender') ?: null,
+            'rut' => $docType === 'rut' ? $request->input('rut') : null,
+            'passport' => $docType === 'passport' ? $request->input('passport') : null,
+            'participant_category_id' => $request->input('participant_category_id') ?: null,
+            'principal_ticket_id' => $principalTicket->id,
+            'principal_price' => (int) $principalTicket->price,
+            'complementary_items' => $compItems,
+            'complementary_prices' => $compPrices,
+            'required_document_file' => $requiredDocPath,
+            'input_values' => $inputValues,
+        ];
+
+        try {
+            $approveNow = $payment->status === 'pagado' && $request->boolean('approve_now');
+            $sendEmail = $approveNow && $request->boolean('send_email');
+
+            $groupService->attachParticipants(
+                $payment,
+                [$row],
+                'append',
+                $request->boolean('consumes_capacity', true),
+                $approveNow,
+                $sendEmail
+            );
+
+            MassoLog::create([
+                'area' => 'General',
+                'module' => 'Pagos',
+                'action' => 'Agregó participante ' . $row['email'] . ' al pago grupal folio ' . $payment->id,
+                'user_id' => \Auth::user()->id,
+            ]);
+
+            \Session::flash('success_alert', 'Participante agregado correctamente al pago grupal.');
+        } catch (\InvalidArgumentException $e) {
+            \Session::flash('error_alert', $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error('Error agregando participante grupal en pago #' . $payment->id . ': ' . $e->getMessage());
+            \Session::flash('error_alert', 'No se pudo agregar al participante.');
+        }
+
+        return \Redirect::route('payments.show', $payment->id);
+    }
+
+    public function destroyGroupParticipant($id, $detailId, GroupPaymentService $groupService)
+    {
+        $payment = Payment::findOrFail($id);
+        $detail = PaymentDetail::where('payment_id', $payment->id)->where('id', $detailId)->firstOrFail();
+
+        try {
+            $groupService->removeParticipantDetail($payment, $detail);
+
+            MassoLog::create([
+                'area' => 'General',
+                'module' => 'Pagos',
+                'action' => 'Eliminó ticket #' . $detail->id . ' del pago grupal folio ' . $payment->id,
+                'user_id' => \Auth::user()->id,
+            ]);
+
+            \Session::flash('success_alert', 'Participante / ticket eliminado del pago grupal.');
+        } catch (\Throwable $e) {
+            Log::error('Error eliminando participante grupal #' . $detailId . ': ' . $e->getMessage());
+            \Session::flash('error_alert', 'No se pudo eliminar el registro.');
+        }
+
+        return \Redirect::route('payments.show', $payment->id);
+    }
+
+    public function uploadGroupParticipantDocument(Request $request, $id, $detailId)
+    {
+        $validator = Validator::make($request->all(), [
+            'required_document' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
+        ]);
+
+        if ($validator->fails()) {
+            return \Redirect::back()->withErrors($validator);
+        }
+
+        $payment = Payment::findOrFail($id);
+        $detail = PaymentDetail::where('payment_id', $payment->id)->where('id', $detailId)->firstOrFail();
+
+        $dir = public_path('files/events/ticket_documents');
+        if (!file_exists($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+
+        $file = $request->file('required_document');
+        $safeName = date('YmdHis') . '-' . $detail->ticket_id . '-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', strtolower($file->getClientOriginalName()));
+        $file->move($dir, $safeName);
+
+        $detail->required_document_file = '/files/events/ticket_documents/' . $safeName;
+        $detail->save();
+
+        \Session::flash('success_alert', 'Documento de respaldo adjuntado correctamente.');
+        return \Redirect::route('payments.show', $payment->id);
+    }
+
+    public function approveGroupParticipants(Request $request, $id, GroupPaymentService $groupService)
+    {
+        $payment = Payment::findOrFail($id);
+
+        try {
+            $approved = $groupService->approvePendingParticipants(
+                $payment,
+                $request->boolean('send_participant_emails')
+            );
+
+            MassoLog::create([
+                'area' => 'General',
+                'module' => 'Pagos',
+                'action' => 'Aprobó ' . $approved . ' inscrito(s) en pago grupal folio ' . $payment->id,
+                'user_id' => \Auth::user()->id,
+            ]);
+
+            \Session::flash('success_alert', "Se aprobaron e inscribieron {$approved} participante(s).");
+        } catch (\InvalidArgumentException $e) {
+            \Session::flash('error_alert', $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error('Error aprobando participantes en pago #' . $payment->id . ': ' . $e->getMessage());
+            \Session::flash('error_alert', 'Ocurrió un error al aprobar los inscritos.');
+        }
+
+        return \Redirect::route('payments.show', $payment->id);
+    }
+
+    public function notifyGroupParticipants(Request $request, $id, GroupPaymentService $groupService)
+    {
+        $payment = Payment::findOrFail($id);
+        $customerId = $request->filled('customer_id') ? (int) $request->input('customer_id') : null;
+
+        try {
+            $sent = $groupService->sendParticipantConfirmations($payment, $customerId);
+            \Session::flash('success_alert', $sent > 0
+                ? "Se enviaron {$sent} correo(s) de confirmación."
+                : 'No había inscritos pendientes de notificación.');
+        } catch (\Throwable $e) {
+            Log::error('Error enviando confirmaciones grupales en pago #' . $payment->id . ': ' . $e->getMessage());
+            \Session::flash('error_alert', 'No se pudieron enviar los correos de confirmación.');
+        }
+
+        return \Redirect::route('payments.show', $payment->id);
     }
 
     public function destroy($id)

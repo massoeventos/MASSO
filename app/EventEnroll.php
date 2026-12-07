@@ -111,6 +111,34 @@ class EventEnroll extends Model
      * Para invitados manuales (payment_detail_id nulo) devuelve null y
      * cada accessor cae de vuelta a la columna propia, sin cambios.
      */
+    private function resolvedParticipantCustomer(): ?Customer
+    {
+        if (!$this->payment_detail_id) {
+            return null;
+        }
+
+        $detail = $this->paymentDetail;
+        if (!$detail || !$detail->customer_id) {
+            return null;
+        }
+
+        return $detail->customer;
+    }
+
+    public function resolvedParticipantKey(): string
+    {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant) {
+            return 'customer:' . $participant->id;
+        }
+
+        if ($this->payment_id) {
+            return 'payment:' . $this->payment_id;
+        }
+
+        return 'enroll:' . $this->id;
+    }
+
     private function linkedPayment()
     {
         if (!$this->payment_detail_id) {
@@ -122,30 +150,55 @@ class EventEnroll extends Model
 
     public function getNameAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant && !empty($participant->name)) {
+            return $participant->name;
+        }
+
         $payment = $this->linkedPayment();
         return $payment ? $payment->name : $value;
     }
 
     public function getLastnameAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant && !empty($participant->lastname)) {
+            return $participant->lastname;
+        }
+
         $payment = $this->linkedPayment();
         return $payment ? $payment->lastname : $value;
     }
 
     public function getEmailAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant && !empty($participant->email)) {
+            return $participant->email;
+        }
+
         $payment = $this->linkedPayment();
         return $payment ? $payment->email : $value;
     }
 
     public function getRutAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant) {
+            return $participant->rut;
+        }
+
         $payment = $this->linkedPayment();
         return $payment ? $payment->rut : $value;
     }
 
     public function getPassportAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant) {
+            return !empty($participant->passport) ? $participant->passport : $value;
+        }
+
         // A diferencia de name/lastname/rut/email, payments.passport es una
         // columna nueva que todavía puede no estar poblada para pagos viejos
         // (ver masso:backfill-payment-passport): se prefiere el dato del
@@ -160,26 +213,57 @@ class EventEnroll extends Model
         return $value;
     }
 
+    public function getGenderAttribute($value = null)
+    {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant) {
+            return $participant->gender;
+        }
+
+        $payment = $this->linkedPayment();
+        return $payment ? $payment->gender : $value;
+    }
+
     public function getCityIdAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant) {
+            return $participant->city_id;
+        }
+
         $payment = $this->linkedPayment();
         return $payment ? $payment->city_id : $value;
     }
 
     public function getCountryIdAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant) {
+            return $participant->country_id;
+        }
+
         $payment = $this->linkedPayment();
         return $payment ? $payment->country_id : $value;
     }
 
     public function getNationalityCountryIdAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant) {
+            return $participant->nationality_country_id;
+        }
+
         $payment = $this->linkedPayment();
         return $payment ? $payment->nationality_country_id : $value;
     }
 
     public function getCustomCityAttribute($value)
     {
+        $participant = $this->resolvedParticipantCustomer();
+        if ($participant) {
+            return $participant->custom_city;
+        }
+
         $payment = $this->linkedPayment();
         return $payment ? $payment->custom_city : $value;
     }
@@ -217,7 +301,18 @@ class EventEnroll extends Model
         $data = [];
 
         if ($this->payment) {
-            foreach ($this->payment->inputValues as $inputValue) {
+            $participant = $this->resolvedParticipantCustomer();
+            $inputValues = $this->payment->inputValues;
+            if ($participant) {
+                $participantValues = $inputValues->where('customer_id', $participant->id);
+                $valuesToUse = $participantValues->isNotEmpty()
+                    ? $participantValues
+                    : $inputValues->whereNull('customer_id');
+            } else {
+                $valuesToUse = $inputValues->whereNull('customer_id');
+            }
+
+            foreach ($valuesToUse as $inputValue) {
                 if ($inputValue->eventInput) {
                     $data[$inputValue->eventInput->name] = $inputValue->value;
                 }

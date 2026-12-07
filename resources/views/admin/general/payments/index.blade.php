@@ -107,7 +107,10 @@
                             </form>
                         </div>
                         <div class="col-2 text-right">
-                            <button class="btn btn-info" id="tickets-emit">Emitir Boletas</button>
+                            <a href="{{ route('payments.group.create') }}" class="btn btn-dark btn-sm mb-1 d-block">
+                                <i class="fa fa-users mr-1"></i> Nueva Venta Grupal
+                            </a>
+                            <button class="btn btn-info btn-sm d-block w-100" id="tickets-emit">Emitir Boletas</button>
                         </div>
                     </div>
 
@@ -141,6 +144,11 @@
                                             {{ $payment->name }} {{ $payment->lastname }}
                                             @if($payment->isManual())
                                                 <span class="badge badge-info ml-1">Manual</span>
+                                            @elseif($payment->isGroup())
+                                                <span class="badge badge-dark ml-1">Grupal</span>
+                                                @if($payment->status === 'pagado' && $payment->pendingApprovalCount() > 0)
+                                                    <span class="badge badge-warning ml-1">Por aprobar ({{ $payment->pendingApprovalCount() }})</span>
+                                                @endif
                                             @endif
                                             <br>
                                             <small>{{ $payment->description }}</small>

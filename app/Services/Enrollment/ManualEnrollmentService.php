@@ -210,9 +210,27 @@ class ManualEnrollmentService
 
     /**
      * Actualiza la categoría de participante de un inscrito y sus hermanos del mismo pago.
+     * En pagos grupales actualiza únicamente los tickets de ese asistente dentro del pago.
      */
     public function updateCategory(EventEnroll $enroll, ?int $categoryId): void
     {
+        $payment = $enroll->payment;
+        $detail = $enroll->paymentDetail;
+
+        if ($payment && $payment->isGroup() && $detail && $detail->customer_id) {
+            $detailIds = PaymentDetail::where('payment_id', $payment->id)
+                ->where('customer_id', $detail->customer_id)
+                ->pluck('id');
+
+            PaymentDetail::whereIn('id', $detailIds)
+                ->update(['participant_category_id' => $categoryId]);
+
+            EventEnroll::where('payment_id', $payment->id)
+                ->whereIn('payment_detail_id', $detailIds)
+                ->update(['participant_category_id' => $categoryId]);
+            return;
+        }
+
         if ((int) $enroll->payment_id > 0) {
             EventEnroll::where('payment_id', $enroll->payment_id)
                 ->update(['participant_category_id' => $categoryId]);
@@ -232,6 +250,11 @@ class ManualEnrollmentService
         DB::transaction(function () use ($enroll) {
             $payment = $enroll->payment;
             $detail = $enroll->paymentDetail;
+
+            if ($payment && $payment->isGroup() && $detail) {
+                app(\Masso\Services\GroupPayment\GroupPaymentService::class)->removeParticipantDetail($payment, $detail);
+                return;
+            }
 
             if ($payment && $payment->isManual()) {
                 if ($detail) {

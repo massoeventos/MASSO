@@ -117,6 +117,8 @@
                                             <span class="badge {{ $isDefaultCat ? 'badge-light' : 'text-white' }}" @if(!$isDefaultCat) style="background-color: #761A7D;" @endif>{{ $catName }}</span>
                                             @if ($assistant->isManual())
                                                 <span class="badge badge-info" title="Agregado desde el admin">Manual</span>
+                                            @elseif ($assistant->payment && $assistant->payment->isGroup())
+                                                <span class="badge badge-dark" title="Inscripción por compra grupal">Grupal</span>
                                             @endif
                                         </td>
                                         <td>

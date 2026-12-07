@@ -68,6 +68,8 @@ class EnrollController extends AdminController
             ->select('events_enroll.*')
             ->leftJoin('payments', 'payments.id', '=', 'events_enroll.payment_id')
             ->leftJoin('customers', 'customers.id', '=', 'payments.customer_id')
+            ->leftJoin('payments_detail', 'payments_detail.id', '=', 'events_enroll.payment_detail_id')
+            ->leftJoin('customers as detail_customers', 'detail_customers.id', '=', 'payments_detail.customer_id')
             ->with([
                 'ticket.categories',
                 'payment.customer',
@@ -76,6 +78,9 @@ class EnrollController extends AdminController
                 'payment.inputValues.eventInput',
                 'payment.transactions',
                 'paymentDetail.parent.ticket',
+                'paymentDetail.customer.city.region.country',
+                'paymentDetail.customer.country',
+                'paymentDetail.customer.nationalityCountry',
                 'participantCategory',
                 'cityRel.region.country',
                 'countryRel',
@@ -87,10 +92,10 @@ class EnrollController extends AdminController
         if ($filter !== '') {
             $like = '%' . $filter . '%';
             $assistantsQuery->where(function ($q) use ($like) {
-                $q->whereRaw("COALESCE(NULLIF(customers.name, ''), NULLIF(payments.name, ''), events_enroll.name) LIKE ?", [$like])
-                    ->orWhereRaw("COALESCE(NULLIF(customers.lastname, ''), NULLIF(payments.lastname, ''), events_enroll.lastname) LIKE ?", [$like])
-                    ->orWhereRaw("CONCAT(COALESCE(NULLIF(customers.name, ''), NULLIF(payments.name, ''), events_enroll.name), ' ', COALESCE(NULLIF(customers.lastname, ''), NULLIF(payments.lastname, ''), events_enroll.lastname)) LIKE ?", [$like])
-                    ->orWhereRaw("COALESCE(NULLIF(customers.email, ''), NULLIF(payments.email, ''), events_enroll.email) LIKE ?", [$like]);
+                $q->whereRaw("COALESCE(NULLIF(detail_customers.name, ''), NULLIF(customers.name, ''), NULLIF(payments.name, ''), events_enroll.name) LIKE ?", [$like])
+                    ->orWhereRaw("COALESCE(NULLIF(detail_customers.lastname, ''), NULLIF(customers.lastname, ''), NULLIF(payments.lastname, ''), events_enroll.lastname) LIKE ?", [$like])
+                    ->orWhereRaw("CONCAT(COALESCE(NULLIF(detail_customers.name, ''), NULLIF(customers.name, ''), NULLIF(payments.name, ''), events_enroll.name), ' ', COALESCE(NULLIF(detail_customers.lastname, ''), NULLIF(customers.lastname, ''), NULLIF(payments.lastname, ''), events_enroll.lastname)) LIKE ?", [$like])
+                    ->orWhereRaw("COALESCE(NULLIF(detail_customers.email, ''), NULLIF(customers.email, ''), NULLIF(payments.email, ''), events_enroll.email) LIKE ?", [$like]);
             });
         }
 
@@ -140,16 +145,23 @@ class EnrollController extends AdminController
                 ];
 
                 $asistant_payment = $a->payment;
-                if ($asistant_payment !== null && !in_array($asistant_payment->id, $invoices)) {
-                    $invoices[] = $asistant_payment->id;
-                    $hasEntries = $asistant_payment->details()->whereNotNull('parent_id')->exists();
+                $exportGroupKey = $asistant_payment !== null
+                    ? ($asistant_payment->isGroup() ? ($asistant_payment->id . ':' . $a->resolvedParticipantKey()) : (string) $asistant_payment->id)
+                    : null;
+
+                if ($asistant_payment !== null && !in_array($exportGroupKey, $invoices, true)) {
+                    $invoices[] = $exportGroupKey;
+                    $hasEntries = !$asistant_payment->isGroup() && $asistant_payment->details()->whereNotNull('parent_id')->exists();
                     foreach ($_assistant as $assis):
-                        if ($asistant_payment->id == $assis->payment_id):
-                            $descriptions_invoices[$asistant_payment->id][] = $assis->ticket ? $assis->ticket->name : '';
+                        $assisGroupKey = ($assis->payment_id && $asistant_payment->id == $assis->payment_id)
+                            ? ($asistant_payment->isGroup() ? ($asistant_payment->id . ':' . $assis->resolvedParticipantKey()) : (string) $asistant_payment->id)
+                            : null;
+                        if ($assisGroupKey === $exportGroupKey):
+                            $descriptions_invoices[$exportGroupKey][] = $assis->ticket ? $assis->ticket->name : '';
 
                             $pCatName = $assis->participantCategoryName();
-                            if (!in_array($pCatName, $participant_categories_invoices[$asistant_payment->id] ?? [])) {
-                                $participant_categories_invoices[$asistant_payment->id][] = $pCatName;
+                            if (!in_array($pCatName, $participant_categories_invoices[$exportGroupKey] ?? [])) {
+                                $participant_categories_invoices[$exportGroupKey][] = $pCatName;
                             }
 
                             // con entradas, la categoría es la de los principales
@@ -159,8 +171,8 @@ class EnrollController extends AdminController
                             // un ticket puede estar en varias categorías
                             if ($assis->ticket) {
                                 foreach ($assis->ticket->categories as $ticketCategory)
-                                    if (!in_array($ticketCategory->name, $categories_invoices[$asistant_payment->id] ?? []))
-                                        $categories_invoices[$asistant_payment->id][] = $ticketCategory->name;
+                                    if (!in_array($ticketCategory->name, $categories_invoices[$exportGroupKey] ?? []))
+                                        $categories_invoices[$exportGroupKey][] = $ticketCategory->name;
                             }
                         endif;
                     endforeach;
@@ -191,7 +203,7 @@ class EnrollController extends AdminController
                             'Acepta Auspiciadores' => '',
                             'Fecha Consentimiento' => '',
                             'IP Consentimiento' => '',
-                            'gender' => $asistant_payment->gender,
+                            'gender' => $asistant_payment->isGroup() ? $a->gender : $asistant_payment->gender,
                         ];
 
                         $consentsByType = $asistant_payment->consents->keyBy('consent_type');
@@ -225,14 +237,14 @@ class EnrollController extends AdminController
                     // ("Congreso (con Taller)"), como en el pago y los correos.
                     $tickets = $hasEntries
                         ? $asistant_payment->getEvent()
-                        : $descriptions_invoices[$asistant_payment->id];
+                        : ($descriptions_invoices[$exportGroupKey] ?? []);
 
                     $enr = [
                         'Evento' => $event->name,
                         'Ticket' => implode('  ||  ', is_array($tickets) ? $tickets : []),
-                        'Categoría' => implode('  ||  ', $categories_invoices[$asistant_payment->id] ?? []),
-                        'Categoría Participante' => implode('  ||  ', $participant_categories_invoices[$asistant_payment->id] ?? [ParticipantCategory::DEFAULT_NAME]),
-                        'Origen' => $asistant_payment->isManual() ? 'Agregado manualmente' : 'Compra',
+                        'Categoría' => implode('  ||  ', $categories_invoices[$exportGroupKey] ?? []),
+                        'Categoría Participante' => implode('  ||  ', $participant_categories_invoices[$exportGroupKey] ?? [ParticipantCategory::DEFAULT_NAME]),
+                        'Origen' => $asistant_payment->isManual() ? 'Agregado manualmente' : ($asistant_payment->isGroup() ? 'Compra grupal' : 'Compra'),
                         'Fecha Inscripcion' => date('d-m-Y H:i', strtotime($a->created_at)),
                         'Nombre' => $a->name,
                         'Apellido' => $a->lastname,
@@ -251,7 +263,11 @@ class EnrollController extends AdminController
                     // $data_payment) sigue ganando si por algún motivo coincidiera
                     // una clave (mergeWithColumns aplica esa regla como defensa).
                     $additional = [];
-                    foreach ($asistant_payment->inputValues as $inputValue) {
+                    $participantId = $asistant_payment->isGroup() && $a->paymentDetail ? $a->paymentDetail->customer_id : null;
+                    $inputValuesToExport = $participantId
+                        ? $asistant_payment->inputValues->where('customer_id', $participantId)
+                        : $asistant_payment->inputValues->whereNull('customer_id');
+                    foreach ($inputValuesToExport as $inputValue) {
                         if ($inputValue->eventInput) {
                             $additional[$inputValue->eventInput->name] = $inputValue->value;
                         }
@@ -493,7 +509,18 @@ class EnrollController extends AdminController
     {
         $event = Event::where('id', $event)->firstOrFail();
         $assistant = $event->assistants()
-            ->with(['payment.customer', 'payment.inputValues.eventInput', 'paymentDetail', 'participantCategory', 'ticket', 'cityRel.region.country', 'countryRel', 'nationalityCountry'])
+            ->with([
+                'payment.customer',
+                'payment.inputValues.eventInput',
+                'paymentDetail.customer.city.region.country',
+                'paymentDetail.customer.country',
+                'paymentDetail.customer.nationalityCountry',
+                'participantCategory',
+                'ticket',
+                'cityRel.region.country',
+                'countryRel',
+                'nationalityCountry',
+            ])
             ->where('id', $id)
             ->first();
 

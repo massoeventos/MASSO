@@ -72,6 +72,9 @@ class Payment extends Model
     public static $BILLING_METHOD_RECEIPT = 'receipt';
     public static $BILLING_METHOD_INVOICE = 'invoice';
 
+    public const TYPE_GROUP = 'group';
+    public const PO_TYPE_NONE = 'none';
+
     public const MANAGMENT_MANUAL = 'manual';
     public const MANAGMENT_FREE = 'free';
 
@@ -275,6 +278,40 @@ class Payment extends Model
         return $this->managment === self::MANAGMENT_MANUAL;
     }
 
+    public function isGroup(): bool
+    {
+        return $this->type === self::TYPE_GROUP;
+    }
+
+    public function activeDetails()
+    {
+        return $this->details->filter(function ($detail) {
+            return $detail->deleted_at === null
+                && !in_array($detail->status, [PaymentDetail::STATUS_VOIDED, PaymentDetail::STATUS_REPLACED], true);
+        })->values();
+    }
+
+    public function referenceTicketsTotal(): int
+    {
+        return (int) $this->activeDetails()->sum('price');
+    }
+
+    public function pendingApprovalCount(): int
+    {
+        return $this->activeDetails()
+            ->whereNull('parent_id')
+            ->where('status', PaymentDetail::STATUS_PENDING_APPROVAL)
+            ->count();
+    }
+
+    public function confirmedParticipantsCount(): int
+    {
+        return $this->activeDetails()
+            ->whereNull('parent_id')
+            ->where('status', PaymentDetail::STATUS_CONFIRMED)
+            ->count();
+    }
+
     public function canEmitDte(): bool
     {
         return $this->status === 'pagado'
@@ -333,7 +370,7 @@ class Payment extends Model
      */
     public function ticketLines()
     {
-        $details = $this->details;
+        $details = $this->activeDetails();
         $children = $details->whereNotNull('parent_id')->groupBy('parent_id');
         $label = function ($rows) {
             $ticket = $rows->first()->ticket;

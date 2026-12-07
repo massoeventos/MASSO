@@ -53,6 +53,8 @@
                                         Su fecha de inscripción fue: {{ date('d-m-Y H:i', strtotime($assistant->created_at)) }}.
                                         @if($assistant->isManual())
                                             <span class="badge badge-info ml-2">Agregado manualmente</span>
+                                        @elseif($assistant->payment && $assistant->payment->isGroup())
+                                            <span class="badge badge-dark ml-2">Compra grupal</span>
                                         @else
                                             <span class="badge badge-primary text-white ml-2">Compra web</span>
                                         @endif
@@ -97,7 +99,7 @@
 
                                         <div class="col-md-4">
                                             <label class="m-t-20">Origen de inscripción</label>
-                                            <span class="form-control">{{ $assistant->isManual() ? 'Agregado manualmente' : 'Compra / Registro web' }}</span>
+                                            <span class="form-control">{{ $assistant->isManual() ? 'Agregado manualmente' : ($assistant->payment && $assistant->payment->isGroup() ? 'Compra grupal' : 'Compra / Registro web') }}</span>
                                         </div>
 
                                         <div class="col-md-4">
