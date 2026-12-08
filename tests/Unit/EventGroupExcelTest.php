@@ -144,6 +144,13 @@ class EventGroupExcelTest extends TestCase
             ['Congreso General', 'Preventa Cerrada'],
             $adminExport->getPrincipalTickets()->pluck('name')->all()
         );
+
+        // Si un evento no tiene ningún ticket abierto al público, hace fallback a los configurados
+        $closedOnlyEvent = clone $fx['event'];
+        $closedTicket = clone $fx['event']->tickets->firstWhere('name', 'Preventa Cerrada');
+        $closedOnlyEvent->setRelation('tickets', new Collection([$closedTicket]));
+        $fallbackExport = new EventGroupTemplateExport($closedOnlyEvent, false, $fx['countries']);
+        $this->assertSame(['Preventa Cerrada'], $fallbackExport->getPrincipalTickets()->pluck('name')->all());
     }
 
     public function test_import_parses_valid_rows_and_enforces_public_vs_admin_rules(): void
@@ -201,5 +208,14 @@ class EventGroupExcelTest extends TestCase
         $this->assertTrue($resAdmin['ok'], implode(' | ', $resAdmin['bag']->all()));
         $this->assertSame(4, $resAdmin['participants_count']);
         $this->assertSame(11, $resAdmin['rows'][0]['principal_ticket_id']);
+
+        // Un archivo generado con el formato estándar (headers con *) también importa en modo Admin con campos vacíos o cerrados
+        $standardFileForAdmin = $this->writeExcelRows([
+            $headers,
+            ['p5@clinica.cl', 'Rosa', 'Mora', '', 'Chile', '11.111.111-1', '', '', '', '', '', 'Preventa Cerrada', 'NO'],
+        ]);
+        $resStandardAdmin = $importAdmin->parseAndValidate($standardFileForAdmin);
+        $this->assertTrue($resStandardAdmin['ok'], implode(' | ', $resStandardAdmin['bag']->all()));
+        $this->assertSame(11, $resStandardAdmin['rows'][0]['principal_ticket_id']);
     }
 }

@@ -212,14 +212,14 @@
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <label class="mb-0"><strong>Cargar Excel de participantes</strong></label>
                                     <a href="#" id="admin-template-btn" class="btn btn-sm btn-outline-secondary" title="Primero selecciona un evento en el paso 1">
-                                        <i class="fa fa-download mr-1"></i> Descargar plantilla Admin del evento
+                                        <i class="fa fa-download mr-1"></i> Descargar plantilla Excel del evento
                                     </a>
                                 </div>
                                 <small id="admin-template-hint" class="text-warning d-block mb-2">
                                     Selecciona primero un evento en la sección 1 para habilitar la descarga de su plantilla.
                                 </small>
                                 <input type="file" name="participants_excel" class="form-control-file" accept=".xlsx,.xls,.csv">
-                                <small class="text-muted d-block mt-1">La plantilla Admin permite asignar cualquier ticket del evento, incluso preventas cerradas o sin cupo público.</small>
+                                <small class="text-muted d-block mt-1">Es el mismo formato Excel que puedes enviar al cliente para completar la nómina; al importarlo desde Administración también se aceptan tickets cerrados o sin cupo público.</small>
 
                                 <div class="mt-3">
                                     <input type="hidden" name="consumes_capacity" value="0">
@@ -311,7 +311,7 @@
                     $btn.attr('href', templateBase + '/' + eventId)
                         .removeClass('btn-outline-secondary')
                         .addClass('btn-primary')
-                        .attr('title', 'Descargar plantilla Admin del evento seleccionado');
+                        .attr('title', 'Descargar plantilla Excel del evento seleccionado');
                     $hint.addClass('d-none').removeClass('text-danger font-weight-bold').addClass('text-warning');
                     $('#admin-event-select').removeClass('is-invalid');
                 } else {

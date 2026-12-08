@@ -45,9 +45,10 @@ class EventGroupTemplateExport implements WithMultipleSheets
             ? $event->tickets
             : $event->tickets()->with('allowedWith:events_tickets.id')->withCount(EventTicket::soldCountQuery())->get();
 
-        $filtered = $adminMode
+        $availableTickets = $allTickets->filter(fn ($t) => $t->isAvailable())->values();
+        $filtered = ($adminMode || $availableTickets->isEmpty())
             ? $allTickets->values()
-            : $allTickets->filter(fn ($t) => $t->isAvailable())->values();
+            : $availableTickets;
 
         $principals = $filtered->filter(fn ($t) => !$t->isComplementary())->values();
         $complementaries = $filtered->filter(fn ($t) => $t->isComplementary())->values();
@@ -321,7 +322,11 @@ class GroupCatalogSheet implements FromArray, WithTitle, ShouldAutoSize, WithEve
         // Row 1
         $mainRows[] = ['Catálogo de Tickets e Instrucciones — ' . $this->event->name];
         // Row 2
-        $mainRows[] = ['Modo de plantilla: ' . ($this->adminMode ? 'Administración (todos los tickets)' : 'Público (tickets vigentes y con cupo)')];
+        $mainRows[] = [
+            $this->adminMode
+                ? 'Modo de plantilla: Administración (todos los tickets)'
+                : 'Formato estándar de nómina grupal (completa la hoja Participantes)',
+        ];
         // Row 3
         $mainRows[] = ['TICKETS PRINCIPALES'];
         $this->sectionRows[] = 3;

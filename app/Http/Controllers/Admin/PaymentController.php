@@ -661,9 +661,9 @@ class PaymentController extends AdminController
     public function downloadGroupTemplate($eventId)
     {
         $event = Event::findOrFail($eventId);
-        $filename = 'plantilla-admin-grupal-' . ($event->slug ?: $event->id) . '.xlsx';
+        $filename = 'plantilla-grupal-' . ($event->slug ?: $event->id) . '.xlsx';
 
-        return Excel::download(new EventGroupTemplateExport($event, true), $filename);
+        return Excel::download(new EventGroupTemplateExport($event, false), $filename);
     }
 
     public function importGroupExcel(Request $request, $id, GroupPaymentService $groupService)
