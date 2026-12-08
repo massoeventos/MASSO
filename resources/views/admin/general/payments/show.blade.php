@@ -532,7 +532,7 @@
                                                     <i class="fa fa-download mr-1"></i> Plantilla Excel
                                                 </a>
                                                 <button type="button" class="btn btn-sm btn-outline-dark" data-toggle="collapse" data-target="#collapseImportExcel">
-                                                    <i class="fa fa-file-excel-o mr-1"></i> Cargar Excel
+                                                    <i class="fa fa-file-excel mr-1"></i> Cargar Excel
                                                 </button>
                                                 <button type="button" class="btn btn-sm btn-dark" data-toggle="collapse" data-target="#collapseAddParticipant">
                                                     <i class="fa fa-user-plus mr-1"></i> Agregar Asistente / Ticket
