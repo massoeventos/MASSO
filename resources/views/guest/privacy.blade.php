@@ -2,7 +2,7 @@
 
 @section('content')
 
-    <div id="page-banner-area" class="page-banner-area little-area" style="background-image:url(/images/shap/subscribe_pattern.png)">
+    <div id="page-banner-area" class="page-banner-area little-area privacy-banner" style="background-image:url(/images/shap/subscribe_pattern.png)">
         <div class="page-banner-title">
             <div class="text-center">
                 <h2>Política de Privacidad y Protección de Datos Personales</h2>
@@ -98,6 +98,32 @@
     </section>
 
     <style>
+        .privacy-banner {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 32px 24px;
+            min-height: 200px;
+        }
+        .privacy-banner .page-banner-title {
+            position: relative;
+            top: auto;
+            height: auto;
+            max-width: 960px;
+            margin: 0 auto;
+        }
+        .privacy-banner .page-banner-title h2 {
+            margin: 0;
+            font-size: 30px;
+            line-height: 1.3;
+            letter-spacing: 0.5px;
+        }
+        @media (max-width: 767px) {
+            .privacy-banner .page-banner-title h2 {
+                font-size: 22px;
+                line-height: 1.35;
+            }
+        }
         .legal-policy-content h4 {
             color: #1b1e21;
             font-weight: 700;
