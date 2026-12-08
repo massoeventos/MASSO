@@ -51,8 +51,13 @@
                         @endif
                         <small>(<b>{{ $total_format }}</b> Total recaudación)</small>
                         <div class="float-right pull-right" style="z-index: 999">
+                            @if( $authUser->canDo('payments.group.template') )
+                                <a href="{{ route('payments.group.template', $event->id) }}" class="btn btn-outline-primary m-l-10" title="Descargar formato Excel de carga masiva para pagos grupales de este evento">
+                                    <i class="fa fa-file-excel-o mr-1"></i> Plantilla Excel (Grupal)
+                                </a>
+                            @endif
                             @if( sizeof($assistants) > 0 )
-                                <a href="{{ $downloadUrl }}" class="btn btn-dark m-l-15">Descargar Inscritos</a>
+                                <a href="{{ $downloadUrl }}" class="btn btn-dark m-l-10">Descargar Inscritos</a>
                             @endif
                         </div>
                     </h4>
