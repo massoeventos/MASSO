@@ -302,9 +302,8 @@
                                     <a
                                         href="#"
                                         id="download-template-btn"
-                                        class="btn btn-sm btn-outline-primary disabled"
-                                        aria-disabled="true"
-                                        tabindex="-1"
+                                        class="btn btn-sm btn-outline-secondary"
+                                        title="Selecciona primero un evento arriba"
                                     >
                                         <i class="fa fa-file-excel-o mr-1"></i> Descargar plantilla Excel del evento
                                     </a>
@@ -560,7 +559,7 @@
         const paymentMethodInput = document.getElementById('payment-method-input');
         const amountInput = document.querySelector('input[name="amount"]');
         const CHILE_ID = '{{ $chile->id }}';
-        const templateUrlBase = '{{ url('/pagos/plantilla') }}';
+        const templateUrlBase = '/pagos/plantilla';
         const identifyUrl = '{{ route('public.payment.identifyCustomer', [], false) }}';
         const verifyUrl = '{{ route('public.payment.verifyCustomerCode', [], false) }}';
         const resendUrl = '{{ route('public.payment.resendCustomerCode', [], false) }}';
@@ -952,15 +951,29 @@
             if (!downloadTemplateBtn) return;
             if (eventId) {
                 downloadTemplateBtn.href = templateUrlBase + '/' + eventId;
-                downloadTemplateBtn.classList.remove('disabled');
-                downloadTemplateBtn.removeAttribute('aria-disabled');
-                downloadTemplateBtn.removeAttribute('tabindex');
+                downloadTemplateBtn.classList.remove('btn-outline-secondary');
+                downloadTemplateBtn.classList.add('btn-primary');
+                downloadTemplateBtn.setAttribute('title', 'Descargar plantilla Excel del evento seleccionado');
+                if (eventSelect) eventSelect.classList.remove('is-invalid');
             } else {
                 downloadTemplateBtn.href = '#';
-                downloadTemplateBtn.classList.add('disabled');
-                downloadTemplateBtn.setAttribute('aria-disabled', 'true');
-                downloadTemplateBtn.setAttribute('tabindex', '-1');
+                downloadTemplateBtn.classList.remove('btn-primary');
+                downloadTemplateBtn.classList.add('btn-outline-secondary');
+                downloadTemplateBtn.setAttribute('title', 'Selecciona primero un evento arriba');
             }
+        }
+
+        if (downloadTemplateBtn) {
+            downloadTemplateBtn.addEventListener('click', function (e) {
+                if (!eventSelect || !eventSelect.value) {
+                    e.preventDefault();
+                    if (eventSelect) {
+                        eventSelect.classList.add('is-invalid');
+                        eventSelect.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        eventSelect.focus();
+                    }
+                }
+            });
         }
 
         if (eventSelect) {

@@ -211,10 +211,13 @@
                             <div class="p-3 rounded" style="background-color: #f8f9fa; border: 1px solid #dee2e6;">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <label class="mb-0"><strong>Cargar Excel de participantes</strong></label>
-                                    <a href="#" id="admin-template-btn" class="btn btn-sm btn-outline-primary disabled" aria-disabled="true">
+                                    <a href="#" id="admin-template-btn" class="btn btn-sm btn-outline-secondary" title="Primero selecciona un evento en el paso 1">
                                         <i class="fa fa-download mr-1"></i> Descargar plantilla Admin del evento
                                     </a>
                                 </div>
+                                <small id="admin-template-hint" class="text-warning d-block mb-2">
+                                    Selecciona primero un evento en la sección 1 para habilitar la descarga de su plantilla.
+                                </small>
                                 <input type="file" name="participants_excel" class="form-control-file" accept=".xlsx,.xls,.csv">
                                 <small class="text-muted d-block mt-1">La plantilla Admin permite asignar cualquier ticket del evento, incluso preventas cerradas o sin cupo público.</small>
 
@@ -265,7 +268,7 @@
     <script>
         $(document).ready(function () {
             var chileId = '{{ $chile->id }}';
-            var templateBase = '{{ url('/pagos/grupal/plantilla') }}';
+            var templateBase = '/pagos/grupal/plantilla';
 
             function syncNationality() {
                 var isChile = String($('#admin-nationality-select').val()) === String(chileId);
@@ -303,13 +306,35 @@
             function syncTemplate() {
                 var eventId = $('#admin-event-select').val();
                 var $btn = $('#admin-template-btn');
+                var $hint = $('#admin-template-hint');
                 if (eventId) {
-                    $btn.attr('href', templateBase + '/' + eventId).removeClass('disabled').removeAttr('aria-disabled');
+                    $btn.attr('href', templateBase + '/' + eventId)
+                        .removeClass('btn-outline-secondary')
+                        .addClass('btn-primary')
+                        .attr('title', 'Descargar plantilla Admin del evento seleccionado');
+                    $hint.addClass('d-none').removeClass('text-danger font-weight-bold').addClass('text-warning');
+                    $('#admin-event-select').removeClass('is-invalid');
                 } else {
-                    $btn.attr('href', '#').addClass('disabled').attr('aria-disabled', 'true');
+                    $btn.attr('href', '#')
+                        .removeClass('btn-primary')
+                        .addClass('btn-outline-secondary')
+                        .attr('title', 'Primero selecciona un evento en el paso 1');
+                    $hint.removeClass('d-none');
                 }
             }
             $('#admin-event-select').on('change', syncTemplate);
+            $('#admin-template-btn').on('click', function (e) {
+                var $eventSelect = $('#admin-event-select');
+                if (!$eventSelect.val()) {
+                    e.preventDefault();
+                    $eventSelect.addClass('is-invalid');
+                    $('#admin-template-hint')
+                        .removeClass('d-none text-warning')
+                        .addClass('text-danger font-weight-bold');
+                    $eventSelect[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    $eventSelect.trigger('focus');
+                }
+            });
             syncTemplate();
         });
     </script>
